@@ -44,27 +44,27 @@ JPUSD_SCSI_PARSE_STATUS JpusdScsiParseCdb(
     const uint8_t* cdb, size_t length, uint64_t capacity,
     uint32_t blockBytes, uint32_t maxBytes, JPUSD_SCSI_REQUEST* request) {
     if (request == NULL) return JpusdScsiParseInvalidField;
-    memset(request, 0, sizeof(*request));
+    request->Operation = JpusdScsiInvalid;\n    request->StartingLba = 0;\n    request->BlockCount = 0;\n    request->TransferBytes = 0;
     if (cdb == NULL || length == 0) return JpusdScsiParseBadLength;
 
     switch (cdb[0]) {
     case 0x00: /* TEST UNIT READY */
-        if (length < 6) return JpusdScsiParseBadLength;
+        if (length != 6) return JpusdScsiParseBadLength;
         if ((cdb[1] & 0xE0) != 0 || cdb[2] != 0 || cdb[3] != 0 ||
             cdb[4] != 0 || cdb[5] != 0) return JpusdScsiParseInvalidField;
         return SetNoData(request, JpusdScsiTestUnitReady);
     case 0x12: /* INQUIRY */
         if (length < 6) return JpusdScsiParseBadLength;
-        if ((cdb[1] & 0xFE) != 0 || (cdb[2] & 0xFF) != 0)
+        if (cdb[1] != 0 || cdb[2] != 0)
             return JpusdScsiParseInvalidField;
         return SetNoData(request, JpusdScsiInquiry);
     case 0x25: /* READ CAPACITY(10) */
-        if (length < 10) return JpusdScsiParseBadLength;
+        if (length != 10) return JpusdScsiParseBadLength;
         if (cdb[1] != 0 || cdb[2] != 0 || cdb[3] != 0 || cdb[4] != 0 ||\n            cdb[5] != 0 || cdb[6] != 0 || cdb[7] != 0 || cdb[8] != 0)
             return JpusdScsiParseInvalidField;
         return SetNoData(request, JpusdScsiReadCapacity10);
     case 0x9E: /* SERVICE ACTION IN(16), READ CAPACITY(16) */
-        if (length < 16) return JpusdScsiParseBadLength;
+        if (length != 16) return JpusdScsiParseBadLength;
         if ((cdb[1] & 0x1F) != 0x10 || (cdb[1] & 0xE0) != 0 ||
             cdb[14] != 0 || cdb[15] != 0)
             return JpusdScsiParseInvalidField;

@@ -37,7 +37,7 @@ class ExtentBlockPoolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.pool.read(512, 512)
         with self.assertRaises(BlockPoolError):
-            self.pool.read(16384, 512)
+            self.pool.read(16384, 4096)
 
     def test_offline_member_fails_closed(self):
         self.pool.allocate()

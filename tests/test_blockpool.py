@@ -52,7 +52,7 @@ class ExtentBlockPoolTests(unittest.TestCase):
         self.pool.allocate()
         self.pool.set_member_online("disk-a", False)
         with self.assertRaises(MemberOffline):
-            self.pool.read(0, 512)
+            self.pool.read(0, 4096)
         with self.assertRaises(MemberOffline):
             self.pool.flush()
 

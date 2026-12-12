@@ -10,10 +10,11 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from . import maintenance
 from .engine import StorageEngine
+from .topology import StorageTopologyCatalog
 
 MAX_BODY_BYTES = 64 * 1024
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -74,6 +75,8 @@ def absolute_path(value) -> str:
 
 
 def make_handler(engine: StorageEngine, control_token: str):
+    topology = StorageTopologyCatalog(engine.root / "topology")
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "JPUSD-Control/0.3"
 
@@ -162,6 +165,8 @@ def make_handler(engine: StorageEngine, control_token: str):
             try:
                 if route == "/api/status":
                     return self.send_json(200, engine.status())
+                if route == "/api/topology":
+                    return self.send_json(200, topology.topology())
                 if route == "/api/members":
                     return self.send_json(200, {"members": engine.members()})
                 if route == "/api/objects":
@@ -199,6 +204,20 @@ def make_handler(engine: StorageEngine, control_token: str):
                 parts = route.strip("/").split("/")
                 if len(parts) == 4 and parts[:2] == ["api", "objects"]:
                     return self.object_action(parts[2], parts[3], body)
+                if route == "/api/topology/inventory":
+                    return self.send_json(200, topology.import_inventory(body["inventory"]))
+                if route == "/api/topology/pools":
+                    return self.send_json(201, topology.create_pool(body["name"],
+                                                                     layout=body.get("layout", "span")))
+                if len(parts) == 5 and parts[:3] == ["api", "topology", "pools"] and parts[4] == "members":
+                    result = topology.assign_to_pool(unquote(body["unique_id"]), unquote(parts[3]),
+                                                      confirmation=body.get("confirmation"))
+                    return self.send_json(202, result)
+                if len(parts) == 5 and parts[:3] == ["api", "topology", "drives"] and parts[4] == "independent":
+                    result = topology.keep_independent(unquote(parts[3]),
+                                                       confirmation=body.get("confirmation"),
+                                                       fixed=bool(body.get("fixed", False)))
+                    return self.send_json(200, result)
                 if route == "/api/members":
                     member_id = engine.add_member(absolute_path(body["path"]), body.get("id"))
                     return self.send_json(201, {"id": member_id})

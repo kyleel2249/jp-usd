@@ -33,15 +33,15 @@ def provider_result(**overrides):
 
 class FakeTransport:
     def __init__(self):
-        self.data = bytearray(128 * 1024 * 1024)
+        self.data = {}
         self.closed = False
         self.flushes = 0
 
     def read_at(self, offset, length):
-        return bytes(self.data[offset:offset + length])
+        return self.data.get(offset, bytes(length))
 
     def write_at(self, offset, data):
-        self.data[offset:offset + len(data)] = data
+        self.data[offset] = bytes(data)
 
     def flush(self):
         self.flushes += 1

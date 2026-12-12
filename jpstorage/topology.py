@@ -152,8 +152,8 @@ class StorageTopologyCatalog:
                         partition_style=excluded.partition_style,health=excluded.health,
                         is_boot=excluded.is_boot,is_system=excluded.is_system,
                         is_read_only=excluded.is_read_only,is_offline=excluded.is_offline,
-                        is_removable=excluded.is_removable,fingerprint=excluded.fingerprint,
-                        eligibility_state=excluded.eligibility_state,
+                        is_removable=excluded.is_removable,fingerprint=CASE WHEN drives.pool_id IS NOT NULL AND drives.fingerprint<>excluded.fingerprint THEN drives.fingerprint ELSE excluded.fingerprint END,
+                        eligibility_state=CASE WHEN drives.pool_id IS NOT NULL AND drives.fingerprint<>excluded.fingerprint THEN 'STALE_LAYOUT' ELSE excluded.eligibility_state END,
                         reasons=excluded.reasons,free_regions=excluded.free_regions,
                         topology_mode=excluded.topology_mode,pool_id=excluded.pool_id,
                         inventory_seen=excluded.inventory_seen

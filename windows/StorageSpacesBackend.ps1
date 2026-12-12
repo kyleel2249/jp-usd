@@ -93,7 +93,52 @@ switch ($Action) {
             $matches = @(Get-PhysicalDisk | Where-Object { $_.UniqueId -ceq $id })
             if ($matches.Count -ne 1 -or -not $matches[0].CanPool -or $matches[0].HealthStatus -ne 'Healthy') { throw "Disk identity or eligibility changed since planning: $id" }
             $osDisk = $null
-            if ($null -ne $matches[0].DeviceId -and "$($matches[0].DeviceId)" -match '^\d+
+            if ($null -ne $matches[0].DeviceId -and ([string]$matches[0].DeviceId) -match '^[0-9]+
+            $selected += $matches[0]
+        }
+        $subsystem = Get-JPUSDStorageSubsystem
+        if ($PSCmdlet.ShouldProcess(($PhysicalDiskUniqueIds -join ', '), "Create destructive Storage Spaces pool '$PoolName' and virtual disk '$VirtualDiskName'")) {
+            $pool = New-StoragePool -FriendlyName $PoolName -StorageSubsystemUniqueId $subsystem.UniqueId -PhysicalDisks $selected -ErrorAction Stop
+            try {
+                $virtual = New-VirtualDisk -StoragePoolFriendlyName $PoolName -FriendlyName $VirtualDiskName -ResiliencySettingName $Resiliency -ProvisioningType $Provisioning -Size $Size -ErrorAction Stop
+                if ($InitializeVolume) {
+                    $disk = $virtual | Get-Disk
+                    if ($disk.PartitionStyle -ne 'RAW') { throw 'New virtual disk is not RAW; refusing to initialize or format it.' }
+                    $initialized = Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru
+                    $partition = $initialized | New-Partition -UseMaximumSize -AssignDriveLetter
+                    Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel $VolumeLabel -Confirm:$false -ErrorAction Stop | Out-Null
+                }
+                [pscustomobject]@{ Pool=$pool.FriendlyName; VirtualDisk=$virtual.FriendlyName; Resiliency=$Resiliency; Provisioning=$Provisioning; InitializedVolume=[bool]$InitializeVolume; State='CREATED'; Note='Windows Storage Spaces owns physical member allocation and virtual-disk mapping.' } | ConvertTo-Json -Depth 6
+            } catch { throw "Storage Spaces creation did not complete. Inspect Get-StoragePool and Get-VirtualDisk before retrying. $($_.Exception.Message)" }
+        }
+        break
+    }
+}
+) { $osDisk = Get-Disk -Number ([int]$matches[0].DeviceId) -ErrorAction SilentlyContinue }
+            if (-not $osDisk) { throw "Cannot independently revalidate boot/system/online state for disk: $id" }
+            if ($osDisk.IsBoot -ne $false -or $osDisk.IsSystem -ne $false -or $osDisk.IsOffline -ne $false -or $osDisk.IsReadOnly -ne $false) { throw "Disk is protected or unavailable: $id" }
+            if ($matches[0].Size -le 0 -or $matches[0].HealthStatus -ne 'Healthy') { throw "Disk health or capacity is invalid: $id" }
+            $selected += $matches[0]
+        }
+        $subsystem = Get-JPUSDStorageSubsystem
+        if ($PSCmdlet.ShouldProcess(($PhysicalDiskUniqueIds -join ', '), "Create destructive Storage Spaces pool '$PoolName' and virtual disk '$VirtualDiskName'")) {
+            $pool = New-StoragePool -FriendlyName $PoolName -StorageSubsystemUniqueId $subsystem.UniqueId -PhysicalDisks $selected -ErrorAction Stop
+            try {
+                $virtual = New-VirtualDisk -StoragePoolFriendlyName $PoolName -FriendlyName $VirtualDiskName -ResiliencySettingName $Resiliency -ProvisioningType $Provisioning -Size $Size -ErrorAction Stop
+                if ($InitializeVolume) {
+                    $disk = $virtual | Get-Disk
+                    if ($disk.PartitionStyle -ne 'RAW') { throw 'New virtual disk is not RAW; refusing to initialize or format it.' }
+                    $initialized = Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru
+                    $partition = $initialized | New-Partition -UseMaximumSize -AssignDriveLetter
+                    Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel $VolumeLabel -Confirm:$false -ErrorAction Stop | Out-Null
+                }
+                [pscustomobject]@{ Pool=$pool.FriendlyName; VirtualDisk=$virtual.FriendlyName; Resiliency=$Resiliency; Provisioning=$Provisioning; InitializedVolume=[bool]$InitializeVolume; State='CREATED'; Note='Windows Storage Spaces owns physical member allocation and virtual-disk mapping.' } | ConvertTo-Json -Depth 6
+            } catch { throw "Storage Spaces creation did not complete. Inspect Get-StoragePool and Get-VirtualDisk before retrying. $($_.Exception.Message)" }
+        }
+        break
+    }
+}
+) { $osDisk = Get-Disk -Number ([int]$matches[0].DeviceId) -ErrorAction SilentlyContinue }
             $selected += $matches[0]
         }
         $subsystem = Get-JPUSDStorageSubsystem

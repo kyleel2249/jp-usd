@@ -64,7 +64,7 @@ class ExtentBlockPoolTests(unittest.TestCase):
             destination = ExtentBlockPool.create_member_image(root / "destination.bin", 8192)
             pool.add_member("member-a", source, sector_size=512)
             pool.add_member("member-b", destination, sector_size=512)
-            pool.allocate()
+            pool.allocate(max_bytes=4096)
 
             payload = bytes((i * 13) % 251 for i in range(4096))
             pool.write(0, payload)

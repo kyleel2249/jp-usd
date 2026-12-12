@@ -9,7 +9,7 @@ description = "Transactional file-pool storage service foundation"
 requires-python = ">=3.10"
 
 [project.scripts]
-jp-usd-service = "jpstorage.service:main"
+jp-usd-service = "jpstorage.console:main"
 jp-usd-maintenance = "jpstorage.maintenance:main"
 jp-usd-blockpool = "jpstorage.blockpool_cli:main"
 jp-usd-array = "jpstorage.array_cli:main"

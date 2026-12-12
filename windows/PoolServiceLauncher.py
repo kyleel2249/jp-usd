@@ -1,4 +1,4 @@
-from jpstorage.service import main
+from jpstorage.console import main
 
 if __name__ == "__main__":
     main()

@@ -11,7 +11,8 @@ A production release is blocked until every gate has objective, independently re
 - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
 - [x] Lab-only INF/CAT generated; WDK DPVerifier, Inf2Cat signability, and InfVerif `/w` and `/h` pass in run 48932272784. The package SYS, INF and CAT are included in the unsigned lab artifact.
 - [ ] Production INF/CAT package reviewed, signed and tested on the supported OS matrix.
-- [ ] CodeQL Windows-driver query pack analysis passes and SARIF evidence is archived.
+- [x] CodeQL security-extended C/C++ analysis plus Microsoft Windows-driver must-fix suite completed; SARIF uploaded in run 48932677626.
+- [ ] Review and triage every CodeQL alert in the uploaded SARIF before production approval.
 - [ ] Static Driver Verifier: unavailable in the pinned WDK 10.0.28000 package because Microsoft retired SDV for WDK builds newer than 26017; use CodeQL as the current static-analysis path.
 - [ ] Driver Verifier with Storport Verification on isolated sacrificial systems; kernel crash dumps triaged.
 - [ ] HLK storage, PnP, power, surprise-removal, flush/FUA, queue, alignment and stress suites pass.

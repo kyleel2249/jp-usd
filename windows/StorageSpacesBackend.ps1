@@ -33,7 +33,7 @@ function Get-JPUSDPhysicalInventory {
     })
     $pools = @(Get-StoragePool -IsPrimordial $false -ErrorAction SilentlyContinue | Select-Object FriendlyName,UniqueId,HealthStatus,OperationalStatus,@{Name='SizeBytes';Expression={[uint64]$_.Size}},@{Name='AllocatedBytes';Expression={[uint64]$_.AllocatedSize}})
     $virtualDisks = @(Get-VirtualDisk -ErrorAction SilentlyContinue | Select-Object FriendlyName,UniqueId,ResiliencySettingName,ProvisioningType,HealthStatus,OperationalStatus,@{Name='SizeBytes';Expression={[uint64]$_.Size}},@{Name='FootprintBytes';Expression={[uint64]$_.FootprintOnPool}})
-    [pscustomobject]@{ CollectedAtUtc=[DateTime]::UtcNow.ToString('o'); Backend='Windows Storage Spaces'; PhysicalDisks=$physical; StoragePools=$pools; VirtualDisks=$virtualDisks; SafetyNote='Inventory is read-only. Storage Spaces pools consume whole eligible physical disks, not arbitrary free partition ranges.' }
+    [pscustomobject]@{ SchemaVersion=1; BackendVersion='1.0.0'; CollectedAtUtc=[DateTime]::UtcNow.ToString('o'); Backend='Windows Storage Spaces'; PhysicalDisks=$physical; StoragePools=$pools; VirtualDisks=$virtualDisks; SafetyNote='Inventory is read-only. Storage Spaces pools consume whole eligible physical disks, not arbitrary free partition ranges.' }
 }
 function Get-JPUSDStorageSubsystem {
     $subsystems = @(Get-StorageSubSystem | Where-Object { $_.FriendlyName -like 'Windows Storage*' -or $_.Name -like 'Windows Storage*' })

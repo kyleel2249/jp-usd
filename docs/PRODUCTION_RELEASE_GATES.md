@@ -57,3 +57,18 @@ Driver Verifier/Storport Verification, HLK, physical hardware and power-loss tes
 - [ ] Independently verify that aggregate capacity, redundancy overhead and failure-domain reporting are accurate.
 
 A pool that spans disks without mirror/parity protection has no fault tolerance. Loss of a member can make all or part of the virtual disk unavailable. Multiple partitions on one physical disk do not constitute independent RAID failure domains.
+
+## Windows native Storage Spaces backend milestone (2026-12-12)
+
+- [x] Added `windows/StorageSpacesBackend.ps1` for read-only physical-disk/pool/virtual-disk inventory, exact-ID preflight plans, guarded pool/virtual-disk creation, and repair/rebuild job inspection.
+- [x] The Create path requires explicit `-Execute`, `-AcknowledgeDataLoss`, an exact matching `-ConfirmPhysicalDiskUniqueIds` set, a fresh per-device identity/health/protected-disk recheck, and PowerShell `ShouldProcess` confirmation.
+- [x] Optional GPT/NTFS initialization is limited to a newly returned virtual disk that still reports RAW; otherwise the script refuses to format.
+- [x] The script is included in the Windows package and PowerShell parser validation runs in the packaging workflow.
+- [ ] Execute the script on supported Windows editions with dedicated sacrificial SATA/SAS/NVMe/USB test disks; validate actual provider eligibility, virtual-disk enumeration, capacity and resiliency behavior.
+- [ ] Exercise degraded-member replacement, `Repair-VirtualDisk`, storage-job completion, scrub and power interruption on hardware; prove recovery from independent backups.
+- [ ] Validate enclosure/fault-domain placement and supported redundancy layout on the actual platform. Windows Storage Spaces owns the physical mapping; JP-USD does not claim to implement a separate proprietary RAID engine.
+- [ ] Sign the application/driver artifacts and complete the applicable Microsoft certification path before production release.
+
+### Important scope clarification
+
+The Windows Storage Spaces integration consumes whole eligible physical disks. It does not reserve arbitrary unallocated partition extents while preserving other partitions on those same disks. It is the safest current physical-pooling route for the supported Windows Storage Spaces provider, but it does not satisfy a custom partial-disk allocator requirement. The existing WDM source `JPUSD.Driver.c` remains a non-storage foundation driver; the service's `StorportBlockWorker` remains a file-backed lab transport. Neither is currently the production physical-disk backend. Do not install or expose either as a production virtual disk.

@@ -10,6 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Callable
 import json
+import math
 import os
 import threading
 import time
@@ -58,21 +59,25 @@ def verify_backup_evidence(evidence: BackupEvidence, target: DeviceIdentity,
     path = Path(evidence.manifest_path)
     if not path.is_file():
         raise SafetyError("Backup manifest is missing.")
-    actual = sha256(path.read_bytes()).hexdigest()
+    # Hash and parse the same bytes so the file cannot change between the two.
+    raw = path.read_bytes()
+    actual = sha256(raw).hexdigest()
     if actual.lower() != evidence.manifest_sha256.lower():
         raise SafetyError("Backup manifest hash mismatch.")
-    if not evidence.verified:
+    if evidence.verified is not True:
         raise SafetyError("Backup has not been verified.")
     if evidence.device_unique_id != target.unique_id:
         raise SafetyError("Backup evidence is not bound to this exact device.")
-    age = time.time() - evidence.completed_unix
-    if age < 0 or age > max_age_seconds:
+    completed = evidence.completed_unix
+    # NaN compares False against every bound, so require a finite number first.
+    if (not isinstance(completed, (int, float)) or not math.isfinite(completed)
+            or not 0 <= time.time() - completed <= max_age_seconds):
         raise SafetyError("Backup evidence is expired or has an invalid timestamp.")
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        manifest = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
         raise SafetyError("Backup manifest is not valid JSON.") from exc
-    if manifest.get("device_unique_id") != target.unique_id:
+    if not isinstance(manifest, dict) or manifest.get("device_unique_id") != target.unique_id:
         raise SafetyError("Manifest device identity does not match target.")
     if manifest.get("verification_status") != "verified":
         raise SafetyError("Manifest does not declare verified backup contents.")
@@ -116,8 +121,10 @@ def validate_firmware_package(*, target: DeviceIdentity, package_path: str,
         raise SafetyError("Firmware package hash mismatch.")
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise SafetyError("Firmware manifest is invalid.") from exc
+    if not isinstance(manifest, dict):
+        raise SafetyError("Firmware manifest is invalid.")
     expected = (target.manufacturer.casefold(), target.model.casefold(),
                 target.firmware_revision.casefold())
     declared = (str(manifest.get("manufacturer", "")).casefold(),
@@ -127,7 +134,7 @@ def validate_firmware_package(*, target: DeviceIdentity, package_path: str,
         raise SafetyError("Firmware package does not exactly match vendor, model and current revision.")
     if not manifest.get("to_revision"):
         raise SafetyError("Firmware target revision is missing.")
-    if manifest.get("package_sha256", "").lower() != actual:
+    if str(manifest.get("package_sha256", "")).lower() != actual:
         raise SafetyError("Manifest package digest does not match.")
     if manifest.get("recovery_method") in (None, "", "none"):
         raise SafetyError("Vendor recovery/rollback procedure is mandatory.")
@@ -169,7 +176,7 @@ class AuditChain:
                         return {"valid": False, "entries": entries, "last_hash": previous}
                     previous = expected
                     entries += 1
-            except (OSError, KeyError, TypeError, json.JSONDecodeError):
+            except (OSError, KeyError, TypeError, AttributeError, ValueError):
                 return {"valid": False, "entries": entries, "last_hash": previous}
             return {"valid": True, "entries": entries, "last_hash": previous}
 

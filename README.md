@@ -26,5 +26,18 @@ The WPF desktop launches the bundled `JPUSD.PoolService.exe` under the signed-in
 ## Reference storage engine
 SQLite WAL/FULL metadata, whole-file allocation, synchronous file replicas, streaming SHA-256 checks, staged writes, expected-replica metadata, interrupted transaction reconciliation, hash-chained audit log and a file-backed RAID-5 WAL reference backend with tests. These are userspace reference components, not a kernel-integrated block-storage implementation.
 
+## Shared pools and independent drives
+
+The authenticated local API now includes a persistent storage-topology catalogue.
+It can import read-only Windows disk inventory, keep non-removable disks in an
+independent-fixed role, and create shared-pool topology plans spanning mixed
+supported drive types and models. See `docs/STORAGE_TOPOLOGY_CATALOG.md`.
+
+This is a topology/control-plane milestone, not raw-device pooling: pool
+members are explicitly marked pending physical backend integration and active
+pool capacity remains zero until a validated block backend reserves extents.
+No physical disk is formatted or modified by inventory import or topology
+assignment. The file-backed `ExtentBlockPool` remains a test/reference engine.
+
 ## Production blockers
 No real Storport/KMDF virtual storage driver, no OS-visible pooled block device, no production block RAID, no Driver Verifier/Static Driver Verifier/HLK or physical hardware validation, no installable signed INF/CAT package, and no Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.

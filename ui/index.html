@@ -1,37 +1,17 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JP-USD Storage Console — Prototype</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JP-USD Storage Console</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#121e31;--line:#26364f;--muted:#9fb0c8;--text:#edf4ff;--blue:#6ba8ff;--amber:#ffc66d}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(140deg,#0b1220,#111d31);color:var(--text);font:15px/1.5 Inter,Segoe UI,Arial,sans-serif}
-main{max-width:1100px;margin:auto;padding:32px 20px}.top{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}
-h1{font-size:26px;margin:0}.muted{color:var(--muted)}.tag{border:1px solid #7b5d2e;color:var(--amber);padding:5px 10px;border-radius:20px;font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:24px 0}
-.card{background:linear-gradient(160deg,#17263d,#111c2d);border:1px solid var(--line);border-radius:14px;padding:18px}
-.label{color:var(--muted);font-size:13px}.value{font-size:27px;font-weight:700;margin-top:5px}
-section{margin-top:22px}h2{font-size:18px;margin:0 0 12px}.device{display:grid;grid-template-columns:1fr auto;gap:8px;padding:14px 0;border-top:1px solid var(--line)}
-.status{color:#8fe0b0}.warning{border-left:3px solid var(--amber);padding:12px 14px;background:#2a2419;color:#ffe0ae;border-radius:6px}
-footer{margin-top:32px;color:var(--muted);font-size:12px}
-</style></head>
-<body><main>
-<div class="top"><div><div class="muted">JP-USD / STORAGE ENGINEERING</div><h1>Unified Storage Console</h1></div><span class="tag">PROTOTYPE · SAMPLE DATA · NO DEVICE CONTROL</span></div>
-<div class="grid">
-<div class="card"><div class="label">Discovered physical capacity</div><div class="value">—</div><div class="muted">Connect the read-only inventory agent</div></div>
-<div class="card"><div class="label">Committed pool capacity</div><div class="value">—</div><div class="muted">No pool configured</div></div>
-<div class="card"><div class="label">Virtual capacity</div><div class="value">—</div><div class="muted">Unbacked capacity must never be shown as physical free space</div></div>
-<div class="card"><div class="label">Device health</div><div class="value">Unknown</div><div class="muted">Health telemetry not connected</div></div>
-</div>
-<div class="warning"><strong>Safety notice:</strong> This interface is a static UI concept. It does not perform disk operations. Inventory should be collected read-only first. Never use a storage pool as the only copy of critical data.</div>
-<section class="card"><h2>Storage devices</h2>
-<div class="device"><div><strong>Inventory not connected</strong><div class="muted">Run windows/Get-StorageInventory.ps1 to produce a read-only JSON report.</div></div><span class="status">Waiting</span></div>
-</section>
-<section class="card"><h2>Planned capabilities</h2>
-<div class="device"><span>Read-only hardware discovery and health</span><span class="status">Foundation</span></div>
-<div class="device"><span>Virtual disk lifecycle and materialisation</span><span class="muted">Planned</span></div>
-<div class="device"><span>Unified OS block device / signed driver</span><span class="muted">Requires WDK + certification</span></div>
-<div class="device"><span>Redundancy, replication and recovery</span><span class="muted">Planned</span></div>
-</section>
-<footer>Build status: engineering foundation only. No live trading connection or raw-disk write path is present.</footer>
-</main></body></html>
+:root{color-scheme:dark;font:15px/1.5 Inter,Segoe UI,Arial;background:#07111f;color:#e8eef8}*{box-sizing:border-box}body{margin:0;padding:32px;max-width:1200px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.muted{color:#8ea2bd}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:24px 0}.card{background:#101f33;border:1px solid #243b59;border-radius:14px;padding:20px}.value{font-size:28px;font-weight:700}.pill{display:inline-block;border:1px solid #3a5575;border-radius:30px;padding:4px 10px;color:#9cc7ff;font-size:12px}button,input{background:#142a45;color:#e8eef8;border:1px solid #355274;border-radius:8px;padding:10px 14px}button{cursor:pointer}button:hover{background:#1d3a5d}input{min-width:260px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px;border-bottom:1px solid #263c56}h1{margin-bottom:4px}h2{font-size:18px}.warning{color:#f5c879}.error{color:#ff9a9a}
+</style></head><body>
+<div class="top"><div><span class="pill">ENGINE PROTOTYPE</span><h1>JP-USD Storage Console</h1><div class="muted">Transactional file pool · integrity monitoring · local management</div></div><button id="refresh">Refresh status</button></div>
+<div id="notice" class="muted" style="margin-top:18px">Connecting to local service at 127.0.0.1:8765…</div>
+<div class="grid"><div class="card"><div class="muted">Pool members</div><div class="value" id="members">—</div></div><div class="card"><div class="muted">Objects</div><div class="value" id="objects">—</div></div><div class="card"><div class="muted">Committed data</div><div class="value" id="bytes">—</div></div><div class="card"><div class="muted">Service</div><div class="value" id="service">—</div></div></div>
+<div class="card"><h2>Registered storage members</h2><table><thead><tr><th>Member ID</th><th>Path</th><th>State</th><th>Free</th></tr></thead><tbody id="memberRows"><tr><td colspan="4" class="muted">No data loaded</td></tr></tbody></table></div>
+<div class="card" style="margin-top:16px"><h2>Stored objects</h2><table><thead><tr><th>Name</th><th>Size</th><th>State</th><th>SHA-256</th></tr></thead><tbody id="objectRows"><tr><td colspan="4" class="muted">No data loaded</td></tr></tbody></table></div>
+<p class="warning">Prototype limitation: this console manages file-level pooling only. It is not a virtual disk, RAID controller, raw-disk editor, or certified recovery tool. Keep trading workloads on independent storage.</p>
+<script>
+const api='http://127.0.0.1:8765';
+const fmt=n=>{let u=['B','KB','MB','GB','TB'],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]};
+async function refresh(){const note=document.getElementById('notice');try{const r=await fetch(api+'/api/status');if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();document.getElementById('members').textContent=s.member_count;document.getElementById('objects').textContent=s.object_count;document.getElementById('bytes').textContent=fmt(s.committed_bytes);document.getElementById('service').textContent='Online';document.getElementById('memberRows').innerHTML=s.members.map(m=>'<tr><td>'+m.id.slice(0,8)+'</td><td>'+m.path+'</td><td>'+(m.online?'Online':'Offline')+'</td><td>'+fmt(m.free_bytes)+'</td></tr>').join('')||'<tr><td colspan="4">No members registered</td></tr>';document.getElementById('objectRows').innerHTML=s.objects.map(o=>'<tr><td>'+o.name+'</td><td>'+fmt(o.size)+'</td><td>'+o.state+'</td><td>'+o.sha256.slice(0,16)+'…</td></tr>').join('')||'<tr><td colspan="4">No objects stored</td></tr>';note.textContent='Connected · refreshed '+new Date().toLocaleTimeString()}catch(e){document.getElementById('service').textContent='Offline';note.innerHTML='<span class="error">Cannot connect. Start the service with: python -m jpstorage.service --host 127.0.0.1</span>'}}
+document.getElementById('refresh').addEventListener('click',refresh);refresh();
+</script></body></html>

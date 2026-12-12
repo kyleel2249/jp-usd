@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jp-usd-storage"
+version = "0.2.0"
+description = "Transactional file-pool storage service foundation"
+requires-python = ">=3.10"
+
+[project.scripts]
+jp-usd-service = "jpstorage.service:main"
+
+[tool.setuptools.packages.find]
+include = ["jpstorage*"]

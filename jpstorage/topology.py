@@ -193,8 +193,15 @@ class StorageTopologyCatalog:
                 raise TopologyError("Drive is not eligible: " + drive["eligibility_state"])
             if drive["is_offline"] or drive["is_read_only"]:
                 raise TopologyError("Offline or read-only drives cannot join a pool.")
-            if drive["logical_sector"] not in (512, 4096) or drive["physical_sector"] not in (512, 4096):
-                raise TopologyError("Unsupported sector geometry.")
+            if drive["health"].casefold() not in {"healthy", "ok"}:
+                raise TopologyError("A positively healthy physical-device status is required.")
+            logical, physical = drive["logical_sector"], drive["physical_sector"]
+            if (logical not in (512, 4096) or physical not in (512, 4096)
+                    or physical < logical or physical % logical
+                    or drive["capacity_bytes"] % physical):
+                raise TopologyError("Unsupported or inconsistent sector geometry.")
+            if pool["layout"] in {"mirror", "raid5", "raid6"} and drive["is_removable"] != 0:
+                raise TopologyError("Redundant layouts require positively identified non-removable members.")
             # A changed inventory fingerprint must be re-imported and reviewed.
             db.execute("UPDATE drives SET topology_mode=?,pool_id=? WHERE unique_id=?",
                        (self.POOL_PENDING, pool_id, unique_id))

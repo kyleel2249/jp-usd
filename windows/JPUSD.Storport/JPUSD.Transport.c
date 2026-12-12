@@ -18,7 +18,8 @@ static VOID Reclaim1(JPUSD_TRANSPORT *T, ULONG i, ULONG Reason, LONG Terminal,
     if (!ok) return;
     srb = s->Srb;
     if (Reclaim != NULL) Reclaim(Ctx, srb, id, Reason);
-    if (Reason == JPUSD_REASON_COMPLETED) (void)JpusdRequestFinishCompletion(s);
+    if (Reason == JPUSD_REASON_COMPLETED || Reason == JPUSD_REASON_FAILED)
+        (void)JpusdRequestFinishCompletion(s);
     T->Dispatched[i] = 0;
     (void)JpusdRequestTryRelease(s);
 }
@@ -112,13 +113,20 @@ static LONG FindById(JPUSD_TRANSPORT *T, ULONGLONG Id)
 ULONG JpusdTransportComplete(JPUSD_TRANSPORT *T, ULONGLONG Id, ULONGLONG Gen,
     JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Ctx)
 {
+    return JpusdTransportCompleteWithStatus(T, Id, Gen, 0, Reclaim, Ctx);
+}
+
+ULONG JpusdTransportCompleteWithStatus(JPUSD_TRANSPORT *T, ULONGLONG Id, ULONGLONG Gen,
+    ULONG ServiceStatus, JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Ctx)
+{
     LONG i; BOOLEAN done;
     if (T == NULL || Id == 0) return JPUSD_TRANSPORT_INVALID;
     i = FindById(T, Id);
     /* Unknown, already-terminal or never-dispatched ids are rejected. */
     if (i < 0 || !T->Dispatched[i] || T->Slots[i].AdapterGeneration != Gen)
         return JPUSD_TRANSPORT_STALE;
-    Reclaim1(T, (ULONG)i, JPUSD_REASON_COMPLETED, 0, Reclaim, Ctx, &done);
+    Reclaim1(T, (ULONG)i,
+        ServiceStatus == 0 ? JPUSD_REASON_COMPLETED : JPUSD_REASON_FAILED, 0, Reclaim, Ctx, &done);
     return done ? JPUSD_TRANSPORT_OK : JPUSD_TRANSPORT_STALE;
 }
 

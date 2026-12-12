@@ -44,6 +44,7 @@ typedef struct _JPUSD_TRANSPORT {
 #define JPUSD_REASON_CANCELLED 2u
 #define JPUSD_REASON_TIMED_OUT 3u
 #define JPUSD_REASON_RESET 4u
+#define JPUSD_REASON_FAILED 5u /* the service reported that the backend I/O failed */
 
 /* Called once per reclaimed request; the SRB must be completed by the callback
  * (or queued for completion). The slot is released after the callback returns. */
@@ -57,6 +58,10 @@ ULONG JpusdTransportSubmit(JPUSD_TRANSPORT *T, ULONG Operation, ULONGLONG Lba,
 ULONG JpusdTransportPull(JPUSD_TRANSPORT *T, JPUSD_TRANSPORT_DESCRIPTOR *Out);
 ULONG JpusdTransportComplete(JPUSD_TRANSPORT *T, ULONGLONG RequestId, ULONGLONG Generation,
     JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Context);
+/* As above, but a non-zero ServiceStatus reclaims with JPUSD_REASON_FAILED so the
+ * miniport completes the SRB with an error instead of success. */
+ULONG JpusdTransportCompleteWithStatus(JPUSD_TRANSPORT *T, ULONGLONG RequestId,
+    ULONGLONG Generation, ULONG ServiceStatus, JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Context);
 ULONG JpusdTransportCancelSrb(JPUSD_TRANSPORT *T, PSCSI_REQUEST_BLOCK Srb,
     JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Context);
 ULONG JpusdTransportSweepTimeouts(JPUSD_TRANSPORT *T, ULONGLONG NowTick, ULONGLONG TimeoutTicks,

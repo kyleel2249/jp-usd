@@ -94,6 +94,8 @@ class StorageTopologyTests(unittest.TestCase):
         self.catalog.import_inventory(inventory(changed))
         self.assertEqual(self.catalog.drives()[0]["eligibility_state"], "STALE_LAYOUT")
         self.assertEqual(self.catalog.drives()[0]["topology_mode"], "POOL_MEMBER_PENDING_BACKEND")
+        self.catalog.import_inventory(inventory(changed))
+        self.assertEqual(self.catalog.drives()[0]["eligibility_state"], "STALE_LAYOUT")
 
     def test_pool_cannot_be_removed_while_drives_are_assigned(self):
         self.catalog.import_inventory(inventory(disk(0)))

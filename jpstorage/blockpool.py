@@ -155,7 +155,7 @@ class ExtentBlockPool:
 
     def allocate(self, *, max_bytes: int | None = None) -> dict:
         """Append available aligned extents into one virtual LBA space."""
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             logical = db.execute(
                 "SELECT COALESCE(MAX(logical_start + length),0) AS end FROM extents WHERE state='ACTIVE'"
@@ -287,7 +287,7 @@ class ExtentBlockPool:
                            "VALUES('FLUSH',0,0,'DURABLE')")
 
     def set_member_online(self, member_id: str, online: bool) -> None:
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             cursor = db.execute("UPDATE members SET online=? WHERE member_id=?",
                                 (1 if online else 0, member_id))
             if cursor.rowcount != 1:

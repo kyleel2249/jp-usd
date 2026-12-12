@@ -49,6 +49,17 @@ class TransactionalExtentAllocatorTests(unittest.TestCase):
         self.assertEqual(recovered.status()["generation"], 1)
         self.assertEqual(recovered.status()["extents"], [])
 
+    def test_member_identity_is_persisted_and_non_finite_values_are_rejected(self):
+        identity = {"disk_unique_id": "stable-id", "partition_guid": "guid-1"}
+        self.allocator.add_member("disk-B", 64 * 1024 * 1024, 4096, identity=identity)
+        reopened = TransactionalExtentAllocator(self.roots)
+        self.assertEqual(reopened.status()["members"]["disk-B"]["identity"], identity)
+        with self.assertRaises(ValueError):
+            self.allocator.add_member(
+                "disk-C", 64 * 1024 * 1024, 4096,
+                identity={"invalid": float("nan")},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

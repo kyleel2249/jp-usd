@@ -4,7 +4,7 @@ A production release is blocked until every gate has objective, independently re
 
 ## Windows SDK and WDK
 - [ ] Pinned Visual Studio 2026, Windows SDK and WDK NuGet package versions verified on the hosted build runner.
-- [ ] WDM foundation builds x64 with warnings-as-errors (toolchain gate only; not a storage driver).
+- [x] WDM foundation builds x64 with warnings-as-errors in GitHub Actions (toolchain gate only; not a storage driver).
 - [ ] Supported Storport virtual miniport or other Microsoft-supported virtual-storage architecture selected and implemented.
 - [ ] Virtual block device implements request lifetime, cancellation, queueing, flush/FUA, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
 - [ ] INF/CAT package generated and validated; Static Driver Verifier and Code Analysis clean.
@@ -27,4 +27,4 @@ A production release is blocked until every gate has objective, independently re
 - [ ] Recovery and compatibility matrix verified.
 
 ## Current verified status
-Repository contains a Windows .NET service/WPF control-plane prototype, an authenticated Python file-level pool reference service, a file-backed RAID-5 reference backend, a WDM build-foundation source project, and automated Windows executable packaging. The WDM foundation is not a virtual disk or storage driver. The WDK workflow currently requires a dedicated self-hosted runner that is not available. Hosted CI cannot perform Driver Verifier/HLK, physical hardware tests, acquire publisher credentials, or submit a Microsoft signing package. Do not label any build production-ready until every gate is evidenced.
+Repository contains a Windows .NET service/WPF control-plane prototype, an authenticated Python file-level pool reference service, a file-backed RAID-5 reference backend, a WDM build-foundation source project, and automated Windows executable packaging. The WDM foundation has passed an x64 WDK compile and produced an unsigned lab .sys, but it is not a virtual disk or storage driver. The WDK workflow currently requires a dedicated self-hosted runner that is not available. Hosted CI cannot perform Driver Verifier/HLK, physical hardware tests, acquire publisher credentials, or submit a Microsoft signing package. Do not label any build production-ready until every gate is evidenced.

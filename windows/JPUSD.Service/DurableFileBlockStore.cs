@@ -38,7 +38,14 @@ internal sealed class DurableFileBlockStore : IDisposable
         }
 
         var fullPath = Path.GetFullPath(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        var labRoot = Path.GetFullPath(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "JPUSD", "Lab"));
+        var labPrefix = labRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(labPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Lab backing files must be stored beneath ProgramData\\JPUSD\\Lab.", nameof(path));
+        Directory.CreateDirectory(labRoot);
+        if ((File.GetAttributes(labRoot) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("JP-USD lab directory cannot be a reparse point.");
         var existed = File.Exists(fullPath);
         if (existed && (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Backing file cannot be a reparse point.");

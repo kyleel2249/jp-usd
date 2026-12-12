@@ -7,6 +7,9 @@
 typedef PVOID PSCSI_REQUEST_BLOCK;
 #define KeMemoryBarrier() MemoryBarrier()
 #else
+/* storport.h relies on the kernel base types and declarations. This header is
+ * also compiled as a standalone translation unit by the WDK project. */
+#include <ntddk.h>
 #include <storport.h>
 #endif
 #ifndef _IRQL_requires_max_

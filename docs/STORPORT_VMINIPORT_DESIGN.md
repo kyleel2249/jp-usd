@@ -112,3 +112,8 @@ The lab miniport now registers `HwProcessServiceRequest` and `HwCompleteServiceI
 
 
 The control protocol layout is also host-compiled and regression-tested in `tests/storport_service_protocol_tests.c`; CI asserts the request/response structure sizes and version/opcode constants. The kernel project has matching compile-time `C_ASSERT` layout checks. These tests validate the wire ABI only; they do not prove that a user-mode service can discover/open the adapter or that a block data path exists.
+
+
+### Service-side status request
+
+The authorized native service exposes the read-only `storport-status` pipe command. Its JSON request is `{"command":"storport-status","devicePath":"\\\\.\\Scsi0:"}`. The client accepts only an explicit `\\.\ScsiN:` path, opens that adapter with read/write device access required by the IOCTL access bits, sends only the status query, and validates the 40-byte response and echoed request ID. No disk data is read or written by this command. Device-path discovery and live VM verification remain outstanding.

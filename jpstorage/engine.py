@@ -39,6 +39,7 @@ class StorageEngine:
             if "expected_replicas" not in columns:
                 db.execute("ALTER TABLE objects ADD COLUMN expected_replicas INTEGER NOT NULL DEFAULT 1")
     def add_member(self,path,member_id=None):
+        if not str(path).strip(): raise ValueError("Member path is required.")
         p=Path(path).resolve(); p.mkdir(parents=True,exist_ok=True)
         if p==self.root or self.root in p.parents: raise StorageError("Member cannot be inside metadata root.")
         mid=member_id or str(uuid.uuid4())
@@ -119,9 +120,9 @@ class StorageEngine:
                         try: candidate.unlink(missing_ok=True)
                         except OSError: pass
                 with self._db() as db:
-                    db.execute("DELETE FROM replicas WHERE object_id=?",(oid,))
-                    db.execute("UPDATE objects SET state='DEGRADED' WHERE id=?",(oid,))
-                    self._journal(db,tx,"ABORTED",{"error":str(exc)})
+                    # Remove the aborted row so the name can be used again; the journal keeps the history.
+                    db.execute("DELETE FROM objects WHERE id=?",(oid,))
+                    self._journal(db,tx,"ABORTED",{"object_id":oid,"error":str(exc)})
                 self.audit.append({"action":"object_put_aborted","object_id":oid,"reason":str(exc)})
                 raise
     def list_objects(self):
@@ -142,6 +143,10 @@ class StorageEngine:
         self.audit.append({"action":"object_verified","object_id":oid,"healthy":healthy,"replicas_checked":len(checks)})
         return {"object_id":oid,"expected_sha256":obj["sha256"],"replicas":checks,"healthy":healthy}
     def recover(self):
+        # Locked so recovery never reconciles a put that is still in progress.
+        with self.lock:
+            return self._recover()
+    def _recover(self):
         self.audit.append({"action":"recovery_started"})
         reconciled=0
         with self._db() as db:

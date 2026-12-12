@@ -17,17 +17,29 @@ class Raid5Array:
         if len(set(self.members)) != len(self.members): raise ValueError("member paths must be unique")
         self.block_size=block_size; self.journal=Path(journal or (str(self.members[0])+".raid5-journal")).resolve()
         self.lock=threading.RLock()
-        for p in self.members:
-            p.parent.mkdir(parents=True,exist_ok=True)
-            p.touch(exist_ok=True)
-            if p.stat().st_size % block_size: raise RaidError(f"member {p} is not block aligned")
+        # Only initialise a fresh array. Recreating a lost member as an empty file
+        # would make it read back as zeros instead of being reconstructed.
+        if self._length()==0:
+            for p in self.members:
+                p.parent.mkdir(parents=True,exist_ok=True)
+                p.touch(exist_ok=True)
         self.recover()
+        for p in self.members:
+            if p.is_file() and p.stat().st_size % block_size: raise RaidError(f"member {p} is not block aligned")
     @property
     def data_members(self): return len(self.members)-1
     @property
     def stripe_data_bytes(self): return self.data_members*self.block_size
+    def _length(self):
+        return max((p.stat().st_size for p in self.members if p.is_file()),default=0)
+    def failed_members(self):
+        length=self._length()
+        return [i for i,p in enumerate(self.members) if not p.is_file() or p.stat().st_size<length]
     def _read(self, member, offset):
-        with self.members[member].open("rb") as f:
+        path=self.members[member]
+        if path.stat().st_size < offset+self.block_size and offset < self._length():
+            raise OSError(f"member {path} is truncated")
+        with path.open("rb") as f:
             f.seek(offset); b=f.read(self.block_size)
         return b.ljust(self.block_size,b"\0")
     def _write(self, member, offset, block):
@@ -39,10 +51,9 @@ class Raid5Array:
         return [i for i in range(len(self.members)) if i!=parity]
     @staticmethod
     def _xor(blocks):
-        out=bytearray(len(blocks[0]))
-        for b in blocks:
-            for i,v in enumerate(b): out[i]^=v
-        return bytes(out)
+        value=0
+        for b in blocks: value^=int.from_bytes(b,"little")
+        return value.to_bytes(len(blocks[0]),"little")
     @staticmethod
     def _canonical_json(record):
         return json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
@@ -97,9 +108,18 @@ class Raid5Array:
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
     def _apply_record(self, rec):
+        """Apply to usable members; return False if any member had to be skipped."""
         self._validate_record(rec)
         off=rec["stripe"]*self.block_size
-        for item in rec["writes"]: self._write(item["member"],off,bytes.fromhex(item["data"]))
+        previous=rec.get("length",0)
+        complete=True
+        for item in rec["writes"]:
+            path=self.members[item["member"]]
+            if not path.is_file() or path.stat().st_size<previous:
+                complete=False
+                continue
+            self._write(item["member"],off,bytes.fromhex(item["data"]))
+        return complete
     def recover(self):
         with self.lock:
             if not self.journal.exists(): return {"replayed":False}
@@ -112,7 +132,9 @@ class Raid5Array:
                 expected=hashlib.sha256(self._canonical_json(unsigned)).hexdigest()
                 if not isinstance(checksum,str) or not hmac.compare_digest(checksum,expected):
                     raise RaidError("RAID journal checksum mismatch")
-            self._apply_record(rec)
+            if not self._apply_record(rec):
+                # Keep the journal until a replacement member is in place.
+                return {"replayed":False,"pending":True,"stripe":rec["stripe"]}
             self.journal.unlink(missing_ok=True)
             self._sync_directory(self.journal.parent)
             return {"replayed":True,"stripe":rec["stripe"]}
@@ -121,14 +143,15 @@ class Raid5Array:
         payload=data.ljust(self.block_size,b"\0"); stripe,slot=divmod(logical_block,self.data_members)
         with self.lock:
             self.recover()
+            if self.failed_members(): raise RaidError("array is degraded; rebuild before writing")
             ids=self._data_indices(stripe); off=stripe*self.block_size
             blocks=[self._read(i,off) for i in ids]; blocks[slot]=payload
             parity=self._xor(blocks); writes=[{"member":m,"data":b.hex()} for m,b in zip(ids,blocks)]
             writes.append({"member":self._parity_index(stripe),"data":parity.hex()})
-            rec={"version":2,"stripe":stripe,"writes":writes}
+            rec={"version":2,"stripe":stripe,"length":self._length(),"writes":writes}
             self._journal_write(rec)
             durable=json.loads(self.journal.read_text(encoding="utf-8"))
-            self._apply_record(durable)
+            if not self._apply_record(durable): raise RaidError("member lost during write; journal retained")
             self.journal.unlink(missing_ok=True)
             self._sync_directory(self.journal.parent)
     def read_block(self, logical_block):
@@ -147,17 +170,13 @@ class Raid5Array:
         if not 0<=missing_index<len(self.members): raise ValueError("invalid member index")
         dest=Path(destination).resolve()
         if dest in self.members: raise ValueError("replacement must be a new path")
-        sizes=[p.stat().st_size for i,p in enumerate(self.members) if i!=missing_index]
-        length=min(sizes) if sizes else 0
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        with dest.open("wb") as out:
-            for off in range(0,length,self.block_size):
-                stripe=off//self.block_size
-                if missing_index==self._parity_index(stripe):
-                    data=[self._read(i,off) for i in self._data_indices(stripe)]
-                    block=self._xor(data)
-                else:
-                    block=self._reconstruct(stripe,missing_index,off)
-                out.write(block)
-            out.flush(); os.fsync(out.fileno())
+        if dest.exists() and dest.stat().st_size: raise ValueError("refusing to overwrite a non-empty file")
+        with self.lock:
+            self.recover()
+            length=self._length()
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            with dest.open("wb") as out:
+                for off in range(0,length,self.block_size):
+                    out.write(self._reconstruct(off//self.block_size,missing_index,off))
+                out.flush(); os.fsync(out.fileno())
         return {"rebuilt":str(dest),"bytes":length}

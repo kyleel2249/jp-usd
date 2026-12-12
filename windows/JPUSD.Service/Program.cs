@@ -29,7 +29,12 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
                     PipeOptions.Asynchronous | PipeOptions.WriteThrough,
                     4096, 4096, CreatePipeSecurity());
                 await pipe.WaitForConnectionAsync(token);
-                try { await HandleClient(pipe, token); }
+                // One stalled client must not block the listener forever.
+                using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                requestTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+                try { await HandleClient(pipe, requestTimeout.Token); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                { logger.LogWarning("Local request timed out."); }
                 catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or Win32Exception)
                 { logger.LogWarning("Rejected local request: {Reason}", ex.Message); }
             }
@@ -78,16 +83,29 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
             string.Equals(sid, configuredSid, StringComparison.OrdinalIgnoreCase));
     }
 
+    private static async Task<string> ReadRequestLine(StreamReader reader, CancellationToken token)
+    {
+        var line = new StringBuilder();
+        var next = new char[1];
+        while (await reader.ReadAsync(next.AsMemory(), token) == 1 && next[0] != '\n')
+        {
+            if (line.Length >= 8192) throw new IOException("Oversized request.");
+            line.Append(next[0]);
+        }
+        return line.Length > 0 ? line.ToString() : throw new IOException("Empty request.");
+    }
+
     private async Task HandleClient(NamedPipeServerStream pipe, CancellationToken token)
     {
+        // Windows only allows impersonation after data has been read from the pipe.
+        using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
+        var line = await ReadRequestLine(reader, token);
+
         using var identity = GetClientIdentity(pipe);
         if (!IsAuthorized(identity))
             throw new UnauthorizedAccessException("The signed-in operator identity is not authorized for JP-USD.");
 
-        using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
-        var line = await reader.ReadLineAsync(token);
-        if (line is null || line.Length > 8192) throw new IOException("Empty or oversized request.");
         using var document = JsonDocument.Parse(line);
         if (!document.RootElement.TryGetProperty("command", out var commandElement) ||
             commandElement.ValueKind != JsonValueKind.String)

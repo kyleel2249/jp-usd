@@ -11,9 +11,12 @@ It refuses to truncate or resize an existing backing file.
 This is a userspace backend and deterministic test oracle. It is integrated
 with `jpstorage.blockpool.ExtentBlockPool` for regular-file member extents. It is
 NOT a Storport SRB transport, raw physical-disk implementation or production
-virtual disk. Multi-extent writes are durable per member segment but are not
-atomic across members; a mid-request failure can leave earlier segments written.
-It does not implement asynchronous kernel request ownership, cancellation,
+virtual disk. Writes that span extents go through a pool-level redo journal, so
+an interrupted one is completed before overlapping I/O (tested by fault
+injection in userspace, not by power loss on hardware). The pool is spanned
+only, with no redundancy. Manage it with `jp-usd-blockpool --pool DIR`:
+create-image, add, allocate, status, check, flush, evacuate, remove,
+shrink. Members must be blank files. It does not implement asynchronous kernel request ownership, cancellation,
 timeout races, PnP/power transitions, physical free-space discovery or Windows
 directory-entry durability.
 

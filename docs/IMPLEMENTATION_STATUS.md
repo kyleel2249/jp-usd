@@ -1,5 +1,14 @@
 # Implementation status — 2026-12-12
 
+## Core hardening pass (implemented, unit and fault-injection tested in userspace)
+Each defect was reproduced by a test in `tests/test_hardening.py` before it was fixed.
+- Block pool: crash-atomic multi-extent writes; one file cannot back two members or two pools; virtual sector size is fixed once capacity exists; I/O journal is bounded; added evacuate, resume, remove, shrink, consistency check and a CLI. Existing pool databases are upgraded in place.
+- RAID-5 reference: fixed silent corruption when the disk holding the only journal was lost after a torn write (journal is now mirrored and sequenced); a failed rebuild leaves no partial file.
+- File pool: a torn audit-log tail no longer blocks every later operation; separate processes no longer fork the audit chain; recovery removes abandoned staging files; copies are spread across volumes and shared-volume placement is reported.
+- Transport core: a failed backend operation can be reported as failed instead of completed. The miniport does not call the transport yet.
+
+Not covered: real power loss, physical devices, any Windows kernel runtime behaviour. Open finding: the .NET control pipe is created without a first-instance guard, so a local process that creates `JPUSD.Control.v1` before the service could impersonate it.
+
 ## Implemented source and automation
 - Windows .NET 8 LocalSystem service with named-pipe access limited to SYSTEM, local Administrators and the exact installing operator SID stored in HKLM\\SOFTWARE\\JPUSD.
 - Per-request named-pipe client impersonation and SID revalidation; arbitrary command execution is not exposed.
@@ -74,3 +83,8 @@ No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.
 - The optional service worker now treats this response as a terminal disabled state and stops without retrying.
 - A separate explicit MSBuild property `JPUSD_ENABLE_LAB_DATA_PLANE=1` exists only for isolated lab VM integration builds. Normal CI and installer builds leave it disabled.
 - This directly enforces the requested fail-closed behavior while physical partition transport and kernel integration remain unvalidated. It is not a claim that a Windows virtual disk is functioning.
+
+## Array restart safety and command line (2026-12-12)
+- Fixed: reopening a mirror or parity array with disks not yet attached could retire a journalled write and mark the whole array permanently failed. The journal is now kept and I/O fails until the disks return.
+- Arrays, virtual disks and the extent allocator take cross-process locks. Hard links to one file are rejected as separate members.
+- Added `jp-usd-array` (see `ARRAY_OPERATIONS.md`). Userspace, file-backed; host tests only.

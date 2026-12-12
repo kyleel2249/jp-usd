@@ -21,7 +21,7 @@ The installer authorizes the Windows SID of the account running the elevated ins
 - No kernel-integrated block pooling, production block RAID/parity, flush/FUA correctness, power-fail atomicity or block recovery.
 - Python pool is a file-level userspace reference engine; recovery and journal tests are not proof of production durability across arbitrary hardware/OS crashes.
 - Native service has no pool mutation API and WPF UI has no complete native RAID/health/recovery/raw-device workflows.
-- WDK build has not run: workflow is queued because the dedicated self-hosted WDK runner is not available.
+- WDK build pipeline now uses Microsoft's WDK NuGet package on a Windows 2025 / Visual Studio 2026 hosted runner; latest corrected build is awaiting verification.
 - Driver Verifier, Static Driver Verifier, HLK, kernel debugging, power-loss, surprise-removal, soak and physical device compatibility testing have not run.
 - No installable storage driver INF/CAT package, publisher-signed kernel driver, Microsoft attestation/WHQL, signed MSI, secure updater or certification evidence.
 - GitHub Windows EXE artifact is an unsigned CI package, not a production-signed installer.

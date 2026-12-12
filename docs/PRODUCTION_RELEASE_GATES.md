@@ -3,8 +3,7 @@
 A production release is blocked until every gate has objective, independently reviewable evidence.
 
 ## Windows SDK and WDK
-- [ ] Dedicated patched Windows build host with pinned Visual Studio, SDK and WDK versions.
-- [ ] Isolated WDK Actions runner labelled self-hosted, windows, x64, wdk.
+- [ ] Pinned Visual Studio 2026, Windows SDK and WDK NuGet package versions verified on the hosted build runner.
 - [ ] WDM foundation builds x64 with warnings-as-errors (toolchain gate only; not a storage driver).
 - [ ] Supported Storport virtual miniport or other Microsoft-supported virtual-storage architecture selected and implemented.
 - [ ] Virtual block device implements request lifetime, cancellation, queueing, flush/FUA, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.

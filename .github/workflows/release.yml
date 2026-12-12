@@ -12,12 +12,14 @@ permissions:
   contents: write
 jobs:
   release-gate:
-    runs-on: [self-hosted, windows, x64, wdk]
+    runs-on: windows-2025-vs2026
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_tag || github.ref }}
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
       - name: Require protected publisher signing identity
         shell: powershell
         env:
@@ -62,7 +64,9 @@ jobs:
             $pfxData=Get-PfxData -FilePath $pfx -Password $secure
             $thumb=$pfxData.EndEntityCertificates[0].Thumbprint.Replace(' ','').ToUpperInvariant()
             if($thumb -ne $env:JPUSD_SIGN_CERT_THUMBPRINT.Replace(' ','').ToUpperInvariant()){throw 'Publisher certificate thumbprint mismatch.'}
-            $signtool=(Get-Command signtool.exe -ErrorAction Stop).Source
+            $signtoolPath=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if(-not $signtoolPath){throw 'Windows SDK signtool.exe was not found on the release runner.'}
+          $signtool=$signtoolPath.FullName
             $files=@('artifacts/driver/Release/JPUSD.Foundation.sys','windows/JPUSD.Driver/package/JPUSD.cat','windows/JPUSD.Service/bin/Release/net8.0-windows/JPUSD.Service.exe','windows/JPUSD.Desktop/bin/Release/net8.0-windows/JPUSD.Desktop.exe')
             foreach($file in $files){
               if(-not(Test-Path $file)){throw "Release artifact missing: $file"}

@@ -97,6 +97,42 @@ class PhysicalExtentMapTests(unittest.TestCase):
         with self.assertRaises(PhysicalExtentError):
             self.mapper.register_verified_reservation(provider_result(DiskUniqueId="different-disk"))
 
+    def test_backend_open_requires_committed_map_and_is_fenced_after_release(self):
+        result = provider_result()
+        mapped = self.mapper.register_verified_reservation(result)
+        part = VerifiedPartition.from_provider(result)
+        transport = FakeTransport()
+        live = {
+            "disk_unique_id": part.disk_unique_id,
+            "partition_guid": part.partition_guid,
+            "partition_offset_bytes": part.offset_bytes,
+            "partition_length_bytes": part.length_bytes,
+            "logical_sector_size": part.logical_sector_size,
+            "layout_sha256": part.layout_sha256,
+        }
+        device = self.mapper.open_verified_member(
+            result, lambda _: transport, lambda _: dict(live), allow_writes=True,
+        )
+        self.assertEqual(device.read(0, 4096), bytes(4096))
+        self.allocator.release(mapped["reservation_id"])
+        with self.assertRaises(PhysicalIdentityChanged):
+            device.read(0, 4096)
+        self.assertTrue(transport.closed)
+
+    def test_backend_cannot_open_unregistered_member(self):
+        part = VerifiedPartition.from_provider(provider_result())
+        with self.assertRaises(PhysicalExtentError):
+            self.mapper.open_verified_member(
+                provider_result(), lambda _: FakeTransport(), lambda _: {
+                    "disk_unique_id": part.disk_unique_id,
+                    "partition_guid": part.partition_guid,
+                    "partition_offset_bytes": part.offset_bytes,
+                    "partition_length_bytes": part.length_bytes,
+                    "logical_sector_size": part.logical_sector_size,
+                    "layout_sha256": part.layout_sha256,
+                },
+            )
+
 
 class VerifiedPartitionBlockDeviceTests(unittest.TestCase):
     def setUp(self):

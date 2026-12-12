@@ -1,6 +1,6 @@
 [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Inventory','Plan','Create','Status','Repair','Jobs')][string]$Action,
+    [Parameter(Mandatory=$true)][ValidateSet('Inventory','Plan','Create','Status','Repair','Jobs','Evacuate')][string]$Action,
     [string]$PoolName,[string]$VirtualDiskName,[string]$VirtualDiskUniqueId,
     [ValidateSet('Simple','Mirror','Parity')][string]$Resiliency = 'Mirror',
     [ValidateSet('Fixed','Thin')][string]$Provisioning = 'Fixed',
@@ -85,6 +85,24 @@ switch ($Action) {
             InitializeVolume=[bool]$InitializeVolume
             Notes=@('Storage Spaces manages complete physical disks; it does not pool a free partition range while preserving other partitions on that disk.','Windows decides final disk compatibility and CanPool eligibility.','Simple has no redundancy. Mirror and Parity require independent physical failure domains for meaningful protection.','Usable capacity depends on resiliency, metadata, allocation units and Windows Storage Spaces rules.')
         } | ConvertTo-Json -Depth 10
+        break
+    }
+    'Evacuate' {
+        if (-not $Execute) { throw 'Evacuate requires -Execute after checking free capacity, resiliency and backup status.' }
+        if (-not $AcknowledgeDataLoss) { throw 'Evacuate requires -AcknowledgeDataLoss because an insufficiently redundant pool can lose data.' }
+        if (-not $PoolName -or -not $VirtualDiskUniqueId) { throw 'Evacuate requires PoolName and the exact target PhysicalDiskUniqueId in VirtualDiskUniqueId.' }
+        if ($ConfirmPhysicalDiskUniqueIds.Count -ne 1 -or $ConfirmPhysicalDiskUniqueIds[0] -cne $VirtualDiskUniqueId) {
+            throw 'ConfirmPhysicalDiskUniqueIds must contain exactly the target disk UniqueId.'
+        }
+        $poolMatches = @(Get-StoragePool | Where-Object { $_.FriendlyName -ceq $PoolName -and -not $_.IsPrimordial })
+        if ($poolMatches.Count -ne 1) { throw 'Storage pool was not found uniquely.' }
+        $diskMatches = @(Get-PhysicalDisk -StoragePool $poolMatches[0] | Where-Object { $_.UniqueId -ceq $VirtualDiskUniqueId })
+        if ($diskMatches.Count -ne 1) { throw 'The exact physical disk is not a unique member of the selected pool.' }
+        $operation = "Evacuate and remove physical disk $VirtualDiskUniqueId from pool $PoolName"
+        if ($PSCmdlet.ShouldProcess($VirtualDiskUniqueId,$operation)) {
+            Remove-PhysicalDisk -StoragePool $poolMatches[0] -PhysicalDisks $diskMatches -AsJob -Confirm:$false -ErrorAction Stop | Out-Null
+            Get-StorageJob | Select-Object Name,JobState,PercentComplete,ElapsedTime,IsBackgroundTask | ConvertTo-Json -Depth 6
+        }
         break
     }
     'Repair' {

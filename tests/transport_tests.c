@@ -80,6 +80,17 @@ static void test_reset_generation(void)
     CHECK(r.count[JPUSD_REASON_RESET] == 1 && r.count[JPUSD_REASON_COMPLETED] == 0);
 }
 
+static void test_backend_failure(void)
+{
+    RC r; JPUSD_TRANSPORT_DESCRIPTOR d; ULONGLONG id; fresh(&r);
+    CHECK(JpusdTransportSubmit(&T, JPUSD_REQUEST_OP_WRITE, 0, 512, &srbs[9], 1, &id) == JPUSD_TRANSPORT_OK);
+    CHECK(JpusdTransportPull(&T, &d) == JPUSD_TRANSPORT_OK);
+    CHECK(JpusdTransportCompleteWithStatus(&T, id, T.Generation, 5, reclaim, &r) == JPUSD_TRANSPORT_OK);
+    CHECK(r.count[JPUSD_REASON_FAILED] == 1 && r.count[JPUSD_REASON_COMPLETED] == 0);
+    CHECK(JpusdTransportComplete(&T, id, T.Generation, reclaim, &r) == JPUSD_TRANSPORT_STALE);
+    CHECK(r.count[7] == 0);
+}
+
 /* Deterministic randomized model check: every submitted SRB is reclaimed
  * exactly once and never while not outstanding. */
 static int outstanding[256];
@@ -120,7 +131,7 @@ static void test_random_exactly_once(void)
 
 int main(void)
 {
-    test_roundtrip(); test_bounded(); test_cancel_timeout(); test_reset_generation(); test_random_exactly_once();
+    test_roundtrip(); test_bounded(); test_cancel_timeout(); test_reset_generation(); test_backend_failure(); test_random_exactly_once();
     if (failures) { printf("%d failure(s)\n", failures); return 1; }
     printf("transport tests passed\n"); return 0;
 }

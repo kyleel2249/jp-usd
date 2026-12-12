@@ -133,10 +133,14 @@ class ExtentBlockPool:
         raw_path = os.fspath(backing_file)
         if isinstance(raw_path, bytes):
             raw_path = os.fsdecode(raw_path)
-        normalized = raw_path.replace("/", "\\\\").casefold()
-        if (normalized.startswith("\\\\\\\\.\\\\") or
-                normalized.startswith("\\\\\\\\?\\\\globalroot\\\\device\\\\") or
-                normalized.startswith("\\\\device\\\\harddisk")):
+        slash = chr(92)
+        normalized = raw_path.replace("/", slash).casefold()
+        device_namespace = slash * 2 + "." + slash
+        globalroot_namespace = slash * 2 + "?" + slash + "globalroot" + slash + "device" + slash
+        nt_device_namespace = slash + "device" + slash + "harddisk"
+        if (normalized.startswith(device_namespace) or
+                normalized.startswith(globalroot_namespace) or
+                normalized.startswith(nt_device_namespace)):
             raise BlockPoolError(
                 "Physical device paths are not accepted by the regular-file reference backend."
             )

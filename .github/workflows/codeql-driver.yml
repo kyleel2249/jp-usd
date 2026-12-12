@@ -36,7 +36,8 @@ jobs:
         with:
           languages: cpp
           build-mode: manual
-          config-file: ./.github/codeql/codeql-config.yml
+          queries: security-extended
+          packs: microsoft/windows-drivers@1.10.0
       - name: Build WDM and Storport driver sources under CodeQL tracing
         shell: powershell
         run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64

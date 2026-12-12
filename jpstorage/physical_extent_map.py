@@ -138,15 +138,16 @@ class PhysicalExtentMap:
               or existing.get("capacity_bytes") != part.length_bytes
               or existing.get("sector_size") != part.logical_sector_size):
             raise PhysicalExtentError("Existing member ID is bound to a different physical identity.")
+        reservation_key = part.member_id + ":" + part.partition_guid
         state = self.allocator.status()
         prior = next(
-            (e for e in state["extents"] if e["reservation_id"] == part.partition_guid),
+            (e for e in state["extents"] if e["reservation_id"] == reservation_key),
             None,
         )
         if prior is None:
             extent = self.allocator.reserve(
                 part.member_id, 0, part.length_bytes,
-                reservation_id=part.partition_guid,
+                reservation_id=reservation_key,
             )
         else:
             if (prior["member_id"] != part.member_id or prior["offset"] != 0
@@ -156,7 +157,8 @@ class PhysicalExtentMap:
         return {
             "state": "MAPPED_NOT_IO_READY",
             "member_id": part.member_id,
-            "reservation_id": part.partition_guid,
+            "reservation_id": reservation_key,
+            "partition_guid": part.partition_guid,
             "physical_offset_bytes": part.offset_bytes,
             "length_bytes": part.length_bytes,
             "logical_sector_size": part.logical_sector_size,
@@ -179,8 +181,9 @@ class PhysicalExtentMap:
         member = state["members"].get(part.member_id)
         if member is None or member.get("identity") != part.identity_record():
             raise PhysicalExtentError("Physical member is not committed in the persistent extent map.")
+        reservation_key = part.member_id + ":" + part.partition_guid
         extent = next(
-            (e for e in state["extents"] if e["reservation_id"] == part.partition_guid),
+            (e for e in state["extents"] if e["reservation_id"] == reservation_key),
             None,
         )
         if (extent is None or extent["member_id"] != part.member_id
@@ -192,7 +195,7 @@ class PhysicalExtentMap:
             current = self.allocator.status()
             current_member = current["members"].get(part.member_id)
             current_extent = next(
-                (e for e in current["extents"] if e["reservation_id"] == part.partition_guid),
+                (e for e in current["extents"] if e["reservation_id"] == reservation_key),
                 None,
             )
             return (

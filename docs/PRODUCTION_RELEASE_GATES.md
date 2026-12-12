@@ -9,8 +9,10 @@ A production release is blocked until every gate has objective, independently re
 - [x] Bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback and versioned wire-layout host tests compile and pass WDK Universal ApiValidator; no service-side device discovery/client or bulk I/O transport exists yet.
 - [x] Storport VMiniport selected; a separate WDK project registers the documented virtual-adapter callbacks and fails requests closed while no backend is attached.
 - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
-- [ ] INF/CAT package generated and validated; Static Driver Verifier and Code Analysis clean.
-- [ ] Driver Verifier on isolated sacrificial systems; kernel crash dumps triaged.
+- [ ] Lab INF/CAT package generated and validated; production INF/CAT package reviewed and signed.
+- [ ] CodeQL Windows-driver query pack analysis passes and SARIF evidence is archived.
+- [ ] Static Driver Verifier: unavailable in the pinned WDK 10.0.28000 package because Microsoft retired SDV for WDK builds newer than 26017; use CodeQL as the current static-analysis path.
+- [ ] Driver Verifier with Storport Verification on isolated sacrificial systems; kernel crash dumps triaged.
 - [ ] HLK storage, PnP, power, surprise-removal, flush/FUA, queue, alignment and stress suites pass.
 - [ ] Publisher signing, timestamp verification, revocation validation and Microsoft attestation/WHQL evidence attached.
 
@@ -29,4 +31,12 @@ A production release is blocked until every gate has objective, independently re
 - [ ] Recovery and compatibility matrix verified.
 
 ## Current verified status
-Repository contains a Windows .NET service/WPF control-plane prototype, an authenticated Python file-level pool reference service, a file-backed RAID-5 reference backend with versioned checksummed WAL validation, a WDM build-foundation project, a separate Storport VMiniport callback scaffold, and automated Windows executable packaging. The WDM foundation has passed an x64 WDK compile and produced an unsigned lab .sys. The Storport callback scaffold is not yet a working disk: it returns NO_DEVICE for all SRBs, has no durable backend or service data path, and is not included in the installer. The new Storport source compiles and links in CI. Detailed diagnostics identified the ApiValidator failure as an x86 MSBuild selection that invoked a missing x86 ApiValidator.exe in the WDK NuGet package. The WDK workflow now selects x64 MSBuild, and the corrected post-link validation is pending; no Storport build gate is claimed green. Driver Verifier/HLK and physical hardware tests require an isolated dedicated Windows test environment. Hosted CI cannot acquire publisher credentials or submit a Microsoft signing package. See docs/STORPORT_VMINIPORT_DESIGN.md for the interface and acceptance contract. Do not label any build production-ready until every gate is evidenced.
+The WDM foundation and Storport callback scaffold compile with x64 WDK. The Storport scaffold passes Universal ApiValidator, and its bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback plus 24-byte request/40-byte response wire ABI have host tests. It still completes all SRBs as `NO_DEVICE`; there is no OS-visible working disk, no READ/WRITE/flush backend, no user-mode service client, and no production block data path.
+
+A lab-only root-enumerated INF source is present. Its first Inf2Cat run failed because the SYS was not included in the package folder. The project now adds `$(TargetPath)` to `FilesToPackage`, and the WDK package build is rerunning with INF/CAT output verification. The lab INF is not part of the production installer.
+
+The Python RAID-5 reference engine now uses versioned checksummed WAL records, validates member/stripe/block structure, and has deterministic crash-injection tests at each member-write boundary. It is still a file-backed reference engine; Windows directory-entry durability and physical-device flush semantics are not proven.
+
+The CodeQL workflow is configured with Microsoft's Windows-driver query pack. Its first attempt failed because the pack was specified through the query-repository configuration path; the workflow now uses the CodeQL pack-registry input and v4 actions. A successful CodeQL result is pending. Static Driver Verifier is retired and absent from the pinned WDK; Microsoft identifies CodeQL as the primary static analysis tool.
+
+Driver Verifier/Storport Verification, HLK, physical hardware and power-loss tests require an isolated dedicated Windows test environment. Publisher signing and Microsoft attestation/WHQL require signing credentials and submission access. The installer does not install the lab miniport. Do not label any build production-ready until every gate is evidenced.

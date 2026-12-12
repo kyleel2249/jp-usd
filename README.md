@@ -23,6 +23,9 @@ Launch `JPUSD.Desktop.exe` from Program Files and select **Open file-pool consol
 ## File-pool management console
 The WPF desktop launches the bundled `JPUSD.PoolService.exe` under the signed-in user's account and opens the local authenticated console. The Python API binds only to loopback and uses a generated bearer token in the user's `%USERPROFILE%\.jp-usd\control.token`. It supports member registration, whole-file replica placement, verification, interrupted transaction reconciliation and hash-chain audit verification.
 
+## Capacity testing and local drives
+The console tests a drive's real capacity, and `windows/LocalDrive.ps1` presents removable-drive space as a fixed local disk. The installer places the drive tools in `Program Files\JP-USD\tools`. See `docs/CAPACITY_AND_LOCAL_DRIVES.md`.
+
 ## Reference storage engine
 SQLite WAL/FULL metadata, whole-file allocation, synchronous file replicas, streaming SHA-256 checks, staged writes, expected-replica metadata, interrupted transaction reconciliation, hash-chained audit log and a file-backed RAID-5 WAL reference backend with tests. These are userspace reference components, not a kernel-integrated block-storage implementation.
 

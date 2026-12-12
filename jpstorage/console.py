@@ -10,6 +10,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from . import operations, service
+from .capacity_jobs import CapacityJobs
+from .drives import list_drives
 from .engine import StorageError
 from .topology import StorageTopologyCatalog, TopologyError
 
@@ -25,6 +27,17 @@ const state=enabled=>async()=>{const p=el('memberId').value.trim();const s=await
 bind('enable',state(true));bind('disable',state(false));
 bind('detach',async()=>{const id=el('detachId').value.trim();if(!id||!confirm('Detach '+id+' from its pool plan?'))return;await post('/api/topology/drives/'+encodeURIComponent(id)+'/detach',{confirmation:id});return 'Drive detached'});
 bind('deletePool',async()=>{const p=el('poolTarget').value;if(!p)throw Error('Select a pool above first.');if(!confirm('Delete this pool plan?'))return;await post('/api/topology/pools/'+encodeURIComponent(p)+'/delete');return 'Pool deleted'});
+const drives=document.createElement('div');drives.className='card';
+drives.innerHTML='<h2>Drives and true capacity</h2><div class="muted">The test writes into free space only, then reads it back. Back up important data first: a counterfeit drive can corrupt itself when filled. For the strongest result, eject, reconnect and press Verify again.</div><div class="formrow"><button id="listDrives">List drives</button><input id="capPath" aria-label="Drive or folder to test" placeholder="Drive or folder, e.g. E:\\\\"><input id="capLimit" type="number" min="0.1" step="0.1" aria-label="Size limit in GB" placeholder="Limit GB (blank = all free)"></div><div class="formrow"><button id="capStart">Test capacity</button><button id="capVerify">Verify again</button><button id="capCancel">Cancel</button><button id="capClean">Delete test files</button></div><pre id="driveReport" class="muted" style="white-space:pre-wrap"></pre><pre id="capReport" role="status" style="white-space:pre-wrap"></pre>';
+document.querySelector('.warning').before(drives);
+let timer=null;
+const size=n=>n==null?'unknown':fmt(n);
+const describe=j=>{let t=j.path+' \\u2014 '+j.stage;if(j.stage==='writing'||j.stage==='verifying')t+=' '+size(j.done_bytes)+(j.target_bytes?' of '+size(j.target_bytes):'');if(j.error)t+='\\n'+j.error;const r=j.result;if(r)t+='\\n'+r.verdict+'\\nAdvertised '+size(r.advertised_bytes)+', proven '+size(r.proven_bytes)+'\\nGood '+size(r.good_bytes)+', bad '+size(r.bad_bytes)+', missing '+size(r.missing_bytes)+(r.cache_bypassed?'':'\\nCache not bypassed: eject, reconnect and verify again.');return t};
+const poll=async()=>{clearTimeout(timer);try{const s=await request('/api/capacity');el('capReport').textContent=s.jobs.map(describe).join('\\n\\n');if(s.jobs.some(j=>j.stage==='writing'||j.stage==='verifying'))timer=setTimeout(poll,1000)}catch(e){el('capReport').textContent=e.message}};
+const local=d=>d.type==='removable'&&/^[A-Za-z]:/.test(d.path)?'\\n    Show as local disk (elevated PowerShell): .\\\\LocalDrive.ps1 -Action MakeLocal -SourceLetter '+d.path[0]+' -Letter <free letter>':'';
+bind('listDrives',async()=>{const r=await request('/api/drives');el('driveReport').textContent=r.drives.map(d=>d.path+'  '+d.type+'  '+d.filesystem+'  '+size(d.free_bytes)+' free of '+size(d.total_bytes)+local(d)).join('\\n');await poll()});
+const cap=(route,extra)=>async()=>{const path=el('capPath').value.trim();if(!path)throw Error('Enter a drive or folder.');await post('/api/capacity/'+route,{path,...(extra?extra():{})});await poll()};
+bind('capStart',cap('start',()=>({limitGb:el('capLimit').value})));bind('capVerify',cap('verify'));bind('capCancel',cap('cancel'));bind('capClean',cap('clean'));
 })();
 </script>"""
 
@@ -54,6 +67,7 @@ def make_handler(engine, control_token):
     engine.audit = operations.CachedAuditChain(engine.audit.path)
     topology = StorageTopologyCatalog(engine.root / "topology")
     base = _base_make_handler(engine, control_token)
+    capacity = CapacityJobs(engine.root)
 
     class Handler(base):
         def _host_ok(self):
@@ -89,6 +103,12 @@ def make_handler(engine, control_token):
             elif route == "/api/health":
                 if self.authorized():
                     self._run(lambda: operations.health(engine))
+            elif route == "/api/drives":
+                if self.authorized():
+                    self._run(lambda: {"drives": list_drives()})
+            elif route == "/api/capacity":
+                if self.authorized():
+                    self._run(capacity.status)
             else:
                 super().do_GET()
 
@@ -111,6 +131,16 @@ def make_handler(engine, control_token):
             parts = urlparse(self.path).path.strip("/").split("/")[1:]
             code, task = 200, None
             match parts:
+                case ["capacity", "start"]:
+                    code = 202
+                    task = lambda b: capacity.start(b.get("path"), b.get("limitGb"))
+                case ["capacity", "verify"]:
+                    code = 202
+                    task = lambda b: capacity.verify(b.get("path"))
+                case ["capacity", "cancel"]:
+                    task = lambda b: capacity.cancel(b.get("path"))
+                case ["capacity", "clean"]:
+                    task = lambda b: capacity.clean(b.get("path"))
                 case ["scrub"]:
                     task = lambda b: operations.scrub(engine, b.get("repair") is True)
                 case ["members"]:

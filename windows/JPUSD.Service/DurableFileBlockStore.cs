@@ -26,6 +26,17 @@ internal sealed class DurableFileBlockStore : IDisposable
         if (capacityBytes <= 0 || (blockSize != 512 && blockSize != 4096) || capacityBytes % blockSize != 0)
             throw new ArgumentOutOfRangeException(nameof(capacityBytes), "Capacity must be positive and block aligned.");
 
+        if (OperatingSystem.IsWindows())
+        {
+            var normalized = path.Replace('/', '\\');
+            var localDrivePath = normalized.Length >= 3 &&
+                char.IsAsciiLetter(normalized[0]) && normalized[1] == ':' && normalized[2] == '\\';
+            if (!localDrivePath || normalized.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(@"\\?\GLOBALROOT\Device\", StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(@"\Device\Harddisk", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Only a local drive-letter regular-file path is accepted; device and volume namespaces are forbidden.", nameof(path));
+        }
+
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var existed = File.Exists(fullPath);

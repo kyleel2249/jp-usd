@@ -47,7 +47,8 @@ class VerifiedPartition:
     def from_provider(cls, value: dict) -> "VerifiedPartition":
         if not isinstance(value, dict) or value.get("State") != "VERIFIED_GPT_RESERVATION":
             raise PhysicalExtentError("Only a successful read-only GPT VERIFY result can be registered.")
-        if value.get("GPTPartitionType", "").upper() != GPT_PARTITION_TYPE:
+        partition_type = value.get("GPTPartitionType")
+        if not isinstance(partition_type, str) or partition_type.upper() != GPT_PARTITION_TYPE:
             raise PhysicalExtentError("Partition type is not the JP-USD reservation type.")
         if value.get("Mode") != "READ_ONLY_VERIFICATION":
             raise PhysicalExtentError("Provider result is not marked read-only verification.")
@@ -204,7 +205,11 @@ class VerifiedPartitionBlockDevice:
         self._transport: PartitionTransport | None = None
 
     def _assert_identity(self) -> None:
-        live = self._probe(self.partition)
+        try:
+            live = self._probe(self.partition)
+        except Exception as exc:
+            self.close()
+            raise PhysicalIdentityChanged("Live identity probe failed; physical I/O is fenced.") from exc
         expected = self.partition.identity_record()
         if not isinstance(live, dict):
             raise PhysicalIdentityChanged("Live identity probe returned no identity.")

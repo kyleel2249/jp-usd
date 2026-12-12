@@ -17,6 +17,29 @@ class Raid5Tests(unittest.TestCase):
             result=a.rebuild_member(0,replacement)
             self.assertEqual(result["bytes"],512)
             self.assertEqual(replacement.read_bytes()[:len(payload)],payload)
+    def test_rotating_parity_reconstructs_and_rebuilds_each_member(self):
+        for missing_index in range(3):
+            with self.subTest(missing_index=missing_index), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                members = [root / f"member-{i}.bin" for i in range(3)]
+                array = Raid5Array(members, 512)
+                payloads = [bytes([i + 1]) * 512 for i in range(6)]
+                for logical_block, payload in enumerate(payloads):
+                    array.write_block(logical_block, payload)
+
+                members[missing_index].unlink()
+                for logical_block, payload in enumerate(payloads):
+                    self.assertEqual(array.read_block(logical_block), payload)
+
+                replacement = root / f"replacement-{missing_index}.bin"
+                result = array.rebuild_member(missing_index, replacement)
+                self.assertEqual(result["bytes"], 3 * 512)
+                rebuilt_members = list(members)
+                rebuilt_members[missing_index] = replacement
+                rebuilt = Raid5Array(rebuilt_members, 512)
+                for logical_block, payload in enumerate(payloads):
+                    self.assertEqual(rebuilt.read_block(logical_block), payload)
+
     def test_wal_replay(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); members=[root/f"m{i}" for i in range(3)]

@@ -24,6 +24,7 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
+    <JPUSD_ENABLE_LAB_DATA_PLANE Condition="'$(JPUSD_ENABLE_LAB_DATA_PLANE)'==''">0</JPUSD_ENABLE_LAB_DATA_PLANE>
     <OutDir>$(MSBuildThisFileDirectory)..\..\artifacts\driver\storport\$(Configuration)\</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)..\..\artifacts\obj\driver\storport\$(Configuration)\</IntDir>
     <TargetName>JPUSD.Storport.Lab</TargetName>
@@ -31,7 +32,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_AMD64_;AMD64;JPUSD_KERNEL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_AMD64_;AMD64;JPUSD_KERNEL;JPUSD_ENABLE_LAB_DATA_PLANE=$(JPUSD_ENABLE_LAB_DATA_PLANE);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalOptions>/kernel %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>

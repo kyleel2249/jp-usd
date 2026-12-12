@@ -31,6 +31,7 @@ typedef struct _SCSI_REQUEST_BLOCK {
 #define SCSISTAT_GOOD 0x00
 #define SCSISTAT_CHECK_CONDITION 0x02
 #define SP_RETURN_FOUND 1
+#define SP_RETURN_ERROR 2
 #define SP_RETURN_BAD_CONFIG 3
 #define STOR_STATUS_SUCCESS 0
 #define STOR_MAP_ALL_BUFFERS_INCLUDING_READ_WRITE 2
@@ -56,6 +57,62 @@ typedef struct {
     BOOLEAN NeedPhysicalAddresses, TaggedQueuing, AutoRequestSense, MultipleRequestPerLu;
     PVOID HwInitialize, HwStartIo, HwInterrupt, HwFindAdapter, HwResetBus, HwDmaStarted, HwAdapterState, HwAdapterControl, HwBuildIo, HwFreeAdapterResources, HwProcessServiceRequest, HwCompleteServiceIrp;
 } HW_INITIALIZATION_DATA;
+typedef enum { DpcLock, StartIoLock, InterruptLock } STOR_SPINLOCK;
+typedef struct { ULONG Opaque; } STOR_LOCK_HANDLE, *PSTOR_LOCK_HANDLE;
+typedef VOID (*PHW_TIMER_EX)(PVOID DeviceExtension, PVOID Context);
+typedef struct {
+    int Armed;
+    PVOID DeviceExtension;
+    PHW_TIMER_EX Callback;
+    PVOID Context;
+} JPUSD_TEST_TIMER;
+static JPUSD_TEST_TIMER g_jpusd_test_timer;
+static inline VOID StorPortAcquireSpinLock(PVOID ext, STOR_SPINLOCK lock, PVOID context, PSTOR_LOCK_HANDLE handle)
+{
+    (void)ext; (void)lock; (void)context; (void)handle;
+    assert(g_lock_depth == 0); g_lock_depth++;
+}
+static inline VOID StorPortReleaseSpinLock(PVOID ext, PSTOR_LOCK_HANDLE handle)
+{
+    (void)ext; (void)handle;
+    assert(g_lock_depth == 1); g_lock_depth--;
+}
+static inline ULONG StorPortQueryPerformanceCounter(PVOID ext, LARGE_INTEGER *frequency, LARGE_INTEGER *counter)
+{
+    (void)ext; if (frequency) frequency->QuadPart = 1000000;
+    if (!counter) return 1; counter->QuadPart = 1000; return STOR_STATUS_SUCCESS;
+}
+static inline ULONG StorPortInitializeTimer(PVOID ext, PVOID *timer)
+{
+    memset(&g_jpusd_test_timer, 0, sizeof(g_jpusd_test_timer));
+    g_jpusd_test_timer.DeviceExtension = ext; *timer = &g_jpusd_test_timer;
+    return STOR_STATUS_SUCCESS;
+}
+static inline ULONG StorPortRequestTimer(PVOID ext, PVOID timer, PHW_TIMER_EX callback, PVOID context,
+                                         ULONGLONG value, ULONGLONG delay)
+{
+    JPUSD_TEST_TIMER *t = (JPUSD_TEST_TIMER *)timer;
+    (void)ext; (void)delay;
+    if (!t) return 1;
+    if (value == 0) { t->Armed = 0; return STOR_STATUS_SUCCESS; }
+    t->Callback = callback; t->Context = context; t->Armed = 1;
+    return STOR_STATUS_SUCCESS;
+}
+static inline ULONG StorPortFreeTimer(PVOID ext, PVOID timer)
+{
+    JPUSD_TEST_TIMER *t = (JPUSD_TEST_TIMER *)timer; (void)ext;
+    if (t) { t->Armed = 0; t->Callback = NULL; t->Context = NULL; }
+    return STOR_STATUS_SUCCESS;
+}
+static inline VOID StorPortTestFireTimer(PVOID timer)
+{
+    JPUSD_TEST_TIMER *t = (JPUSD_TEST_TIMER *)timer;
+    if (t && t->Armed && t->Callback) { PHW_TIMER_EX cb=t->Callback; PVOID ext=t->DeviceExtension; PVOID ctx=t->Context; t->Armed=0; cb(ext,ctx); }
+}
+static inline int StorPortTestTimerArmed(PVOID timer)
+{
+    JPUSD_TEST_TIMER *t = (JPUSD_TEST_TIMER *)timer; return t ? t->Armed : 0;
+}
 static int g_bus_changes;
 static inline void StorPortNotification(SCSI_NOTIFICATION_TYPE type, PVOID ext, ...)
 {

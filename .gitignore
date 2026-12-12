@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+artifacts/
+bin/
+obj/
+*.pfx
+*.p12
+*.pem
+*.key
+.env

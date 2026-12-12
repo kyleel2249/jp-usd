@@ -59,7 +59,7 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
         return security;
     }
 
-    private static WindowsIdentity GetClientIdentity(PipeStream pipe)
+    private static WindowsIdentity GetClientIdentity(NamedPipeServerStream pipe)
     {
         WindowsIdentity? identity = null;
         pipe.RunAsClient(() => identity = WindowsIdentity.GetCurrent());
@@ -76,7 +76,7 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
             string.Equals(sid, configuredSid, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task HandleClient(PipeStream pipe, CancellationToken token)
+    private async Task HandleClient(NamedPipeServerStream pipe, CancellationToken token)
     {
         using var identity = GetClientIdentity(pipe);
         if (!IsAuthorized(identity))

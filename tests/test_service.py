@@ -88,6 +88,38 @@ class ApiTests(unittest.TestCase):
         _, verified = self.request("/api/verify/" + body["id"], token=self.token)
         self.assertTrue(verified["healthy"])
 
+    def test_topology_inventory_pool_and_independent_drive_api(self):
+        gib = 1 << 30
+        inventory = {
+            "disks": [{
+                "number": 4, "uniqueId": "stable-disk-4", "serialNumber": "serial-4",
+                "friendlyName": "Mixed NVMe", "busType": "NVMe", "partitionStyle": "GPT",
+                "sizeBytes": 4 * gib, "logicalSectorSize": 512, "physicalSectorSize": 4096,
+                "isBoot": False, "isSystem": False, "isReadOnly": False, "isOffline": False,
+                "isRemovable": False, "operationalStatus": ["Online"]
+            }],
+            "partitions": [],
+            "physicalDisks": [{
+                "serialNumber": "serial-4", "manufacturer": "Vendor", "model": "Mixed NVMe",
+                "firmwareVersion": "1.0", "mediaType": "SSD", "healthStatus": "Healthy"
+            }]
+        }
+        status, imported = self.request("/api/topology/inventory", "POST",
+                                        {"inventory": inventory}, self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(imported["imported"], 1)
+        status, pool = self.request("/api/topology/pools", "POST",
+                                    {"name": "Shared", "layout": "span"}, self.token)
+        self.assertEqual(status, 201)
+        status, assigned = self.request("/api/topology/pools/" + pool["pool_id"] + "/members",
+                                        "POST", {"unique_id": "stable-disk-4",
+                                                 "confirmation": "stable-disk-4"}, self.token)
+        self.assertEqual(status, 202)
+        self.assertEqual(assigned["active_capacity_bytes"], 0)
+        _, topology = self.request("/api/topology", token=self.token)
+        self.assertEqual(topology["pools"][0]["member_count"], 1)
+        self.assertEqual(topology["pools"][0]["active_capacity_bytes"], 0)
+
     def test_origin_rejects_non_loopback(self):
         req = Request(self.base + "/api/status", headers={
             "Authorization": "Bearer " + self.token,

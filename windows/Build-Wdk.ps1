@@ -28,12 +28,28 @@ foreach ($project in $projects) {
     }
     $hash = Get-FileHash -LiteralPath $project.Output -Algorithm SHA256
     $signature = Get-AuthenticodeSignature -LiteralPath $project.Output
+    $packageFiles = @()
+    if ($project.Name -like 'Storport*') {
+        foreach ($extension in @('.inf','.cat')) {
+            $packageFile = Join-Path (Split-Path -Parent $project.Output) ("JPUSD.Storport.Lab" + $extension)
+            if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
+                throw "Expected lab driver package file missing: $packageFile"
+            }
+            $packageHash = Get-FileHash -LiteralPath $packageFile -Algorithm SHA256
+            $packageFiles += [pscustomobject]@{
+                Path=$packageFile
+                Length=(Get-Item $packageFile).Length
+                Sha256=$packageHash.Hash
+            }
+        }
+    }
     $results += [pscustomobject]@{
         Name=$project.Name
         Driver=$project.Output
         Length=(Get-Item $project.Output).Length
         Sha256=$hash.Hash
         SignatureStatus=$signature.Status
+        PackageFiles=$packageFiles
     }
 }
 $results | ConvertTo-Json -Depth 4

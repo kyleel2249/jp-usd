@@ -3,6 +3,8 @@
 This module exercises virtual-LBA mapping and block I/O semantics against regular
 backing files. It is NOT a physical-disk allocator, kernel driver, or production
 Storport backend. Physical members must never be passed here as raw device paths.
+A multi-extent write is durable per member segment but is not atomic across all
+members; a mid-request failure can leave earlier segments written.
 """
 from __future__ import annotations
 

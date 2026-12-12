@@ -4,7 +4,7 @@
 
 The .NET Windows service now contains an optional StorportBlockWorker. It uses the existing version-2 IOCTL_MINIPORT_PROCESS_SERVICE_IRP messages to ATTACH, FETCH, execute READ/WRITE/FLUSH against a DurableFileBlockStore, COMPLETE each request, and DETACH on shutdown. This is a file-backed integration milestone only. It does not open PhysicalDrive, raw volumes, or partitions, and it is not a physical member allocator, RAID implementation, or production storage backend.
 
-The worker is disabled unless all four machine environment variables are set:
+The worker is disabled unless all four machine environment variables are set. An elevated, opt-in helper is provided at `windows/Configure-StorportLab.ps1` (also included in the Windows package); use `-Mode Enable` only in a disposable VM and `-Mode Disable` to detach and clear the machine settings. Disabling preserves the backing-file contents.
 
 - JPUSD_STORPORT_PATH: explicit Storport adapter path, for example \\\\.\\Scsi0:.
 - JPUSD_BACKING_FILE: absolute path to a dedicated disposable backing file.

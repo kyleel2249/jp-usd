@@ -97,6 +97,16 @@ int main(void) {
     assert(JpusdScsiParseCdb(inquiry, sizeof(inquiry), 1000, 512, 1024 * 1024, &r) == JpusdScsiParseOk);
     inquiry[1] = 0x02; /* EVPD is not implemented. */
     assert(JpusdScsiParseCdb(inquiry, sizeof(inquiry), 1000, 512, 1024 * 1024, &r) == JpusdScsiParseInvalidField);
+    inquiry[1] = 0;
+    inquiry[3] = 1; /* Reserved byte must be zero. */
+    assert(JpusdScsiParseCdb(inquiry, sizeof(inquiry), 1000, 512, 1024 * 1024, &r) == JpusdScsiParseInvalidField);
+    inquiry[3] = 0;
+    inquiry[5] = 1; /* Control byte is not implemented. */
+    assert(JpusdScsiParseCdb(inquiry, sizeof(inquiry), 1000, 512, 1024 * 1024, &r) == JpusdScsiParseInvalidField);
+
+    uint8_t capacity16[16] = {0x9E, 0x10};
+    capacity16[10] = 1; /* Reserved byte must be zero. */
+    assert(JpusdScsiParseCdb(capacity16, sizeof(capacity16), 1000, 512, 1024 * 1024, &r) == JpusdScsiParseInvalidField);
 
     FuzzParserDeterministically();
     puts("JPUSD SCSI CDB parser tests passed (250,000 deterministic fuzz cases).");

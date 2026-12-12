@@ -9,6 +9,7 @@ real media.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -71,7 +72,7 @@ class TransactionalExtentAllocator:
             body = {"format": cls.FORMAT, "payload": payload}
             if not isinstance(payload, dict) or not isinstance(digest, str):
                 return None
-            if not hashlib.compare_digest(hashlib.sha256(cls._canonical(body)).hexdigest(), digest):
+            if not hmac.compare_digest(hashlib.sha256(cls._canonical(body)).hexdigest(), digest):
                 return None
             return payload
         except (OSError, UnicodeError, ValueError, TypeError):
@@ -167,12 +168,6 @@ class TransactionalExtentAllocator:
         if capacity_bytes % sector_size:
             raise ValueError("capacity must be sector aligned")
         with self._lock:
-            if member_id in self._state["members"]:
-                raise ExtentAllocatorError("member identity already exists")
-        return self._mutate("member-add", {"member_id": member_id, "capacity_bytes": capacity_bytes}) if self._add_member_state(member_id, capacity_bytes, sector_size) else self.status()
-
-    def _add_member_state(self, member_id: str, capacity_bytes: int, sector_size: int) -> bool:
-        with self._lock:
             candidate = json.loads(json.dumps(self._state))
             if member_id in candidate["members"]:
                 raise ExtentAllocatorError("member identity already exists")
@@ -183,7 +178,7 @@ class TransactionalExtentAllocator:
             candidate["transactions"].append({"id": str(uuid.uuid4()), "operation": "member-add", "detail": {"member_id": member_id}})
             self._persist_generation(candidate)
             self._state = candidate
-            return True
+            return self.status()
 
     def reserve(self, member_id: str, offset: int, length: int, *, reservation_id: str | None = None) -> dict:
         if any(isinstance(x, bool) or not isinstance(x, int) for x in (offset, length)) or offset < 0 or length <= 0:

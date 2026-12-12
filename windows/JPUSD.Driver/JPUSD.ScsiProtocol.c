@@ -59,7 +59,7 @@ JPUSD_SCSI_PARSE_STATUS JpusdScsiParseCdb(
 
     case 0x12: /* INQUIRY: standard inquiry only; no EVPD or CmdDt */
         if (length != 6) return JpusdScsiParseBadLength;
-        if (cdb[1] != 0 || cdb[2] != 0)
+        if (cdb[1] != 0 || cdb[2] != 0 || cdb[3] != 0 || cdb[5] != 0)
             return JpusdScsiParseInvalidField;
         return SetNoData(request, JpusdScsiInquiry);
 
@@ -71,7 +71,7 @@ JPUSD_SCSI_PARSE_STATUS JpusdScsiParseCdb(
 
     case 0x9E: /* SERVICE ACTION IN(16), READ CAPACITY(16) */
         if (length != 16) return JpusdScsiParseBadLength;
-        if (cdb[1] != 0x10 || cdb[14] != 0 || cdb[15] != 0)
+        if (cdb[1] != 0x10 || cdb[10] != 0 || cdb[14] != 0 || cdb[15] != 0)
             return JpusdScsiParseInvalidField;
         for (size_t i = 2; i <= 9; ++i)
             if (cdb[i] != 0) return JpusdScsiParseInvalidField;

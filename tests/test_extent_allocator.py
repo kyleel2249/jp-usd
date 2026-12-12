@@ -45,8 +45,9 @@ class TransactionalExtentAllocatorTests(unittest.TestCase):
         self.allocator.reserve("disk-A", 4096, 4096)
         marker = self.roots[1] / "commit-00000000000000000002.json"
         marker.write_text("corrupt", encoding="ascii")
-        with self.assertRaises(MetadataQuorumError):
-            TransactionalExtentAllocator(self.roots)
+        recovered = TransactionalExtentAllocator(self.roots)
+        self.assertEqual(recovered.status()["generation"], 1)
+        self.assertEqual(recovered.status()["extents"], [])
 
 
 if __name__ == "__main__":

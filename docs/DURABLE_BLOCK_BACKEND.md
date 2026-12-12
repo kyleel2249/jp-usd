@@ -8,9 +8,10 @@ file. It provides READ, WRITE, FLUSH, bounds validation, exclusive backing-file
 creation, a checksummed redo WAL, fsync ordering and idempotent startup replay.
 It refuses to truncate or resize an existing backing file.
 
-This is a userspace backend and deterministic test oracle. It is NOT a
-Storport SRB transport, raw physical-disk implementation or production virtual
-disk. It does not implement asynchronous kernel request ownership, cancellation,
+This is a userspace backend and deterministic test oracle. It is integrated
+with `jpstorage.blockpool.ExtentBlockPool` for regular-file member extents. It is
+NOT a Storport SRB transport, raw physical-disk implementation or production
+virtual disk. It does not implement asynchronous kernel request ownership, cancellation,
 timeout races, PnP/power transitions, physical free-space discovery or Windows
 directory-entry durability.
 

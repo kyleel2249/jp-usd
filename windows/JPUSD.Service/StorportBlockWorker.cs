@@ -59,6 +59,7 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
                 PutU64(attach, 32, checked((ulong)(capacity / blockSize)));
                 PutU32(attach, 52, checked((uint)blockSize));
                 var attachResponse = Call(adapter, attach, HeaderBytes, HeaderBytes);
+                ValidateHeader(attachResponse, Attach);
                 var session = GetU64(attachResponse, 16);
                 if (GetU32(attachResponse, 12) != StatusOk || session == 0)
                     throw new IOException($"Storport ATTACH rejected (status {GetU32(attachResponse, 12)}).");
@@ -75,7 +76,8 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
                     {
                         var detach = NewHeader(Detach);
                         PutU64(detach, 16, session);
-                        _ = Call(adapter, detach, HeaderBytes, HeaderBytes);
+                        var detached = Call(adapter, detach, HeaderBytes, HeaderBytes);
+                        ValidateHeader(detached, Detach);
                     }
                     catch (Exception ex) when (ex is IOException or Win32Exception or InvalidDataException)
                     { logger.LogWarning(ex, "Storport DETACH did not complete cleanly."); }
@@ -97,6 +99,9 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
             var fetch = NewHeader(Fetch);
             PutU64(fetch, 16, session);
             var response = Call(adapter, fetch, HeaderBytes, HeaderBytes + MaxTransfer);
+            ValidateHeader(response, Fetch);
+            if (GetU64(response, 16) != session)
+                throw new InvalidDataException("Storport FETCH returned a different session identifier.");
             var status = GetU32(response, 12);
             if (status == StatusEmpty || status == 2 /* stale request reclaimed by timeout/reset */)
             {
@@ -110,10 +115,15 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
             var lba = GetU64(response, 40);
             var length = checked((int)GetU32(response, 48));
             var operation = GetU32(response, 56);
-            if (requestId == 0 || length < 0 || length > MaxTransfer ||
+            if (requestId == 0 || generation == 0 || length <= 0 && operation != OpFlush ||
+                length < 0 || length > MaxTransfer ||
                 (operation != OpFlush && (length == 0 || length % store.BlockSize != 0)) ||
-                (operation == OpFlush && length != 0))
+                (operation == OpFlush && length != 0) ||
+                (operation != OpRead && operation != OpWrite && operation != OpFlush))
                 throw new InvalidDataException("Storport FETCH returned invalid request metadata.");
+            var expectedFetchBytes = operation == OpWrite ? HeaderBytes + length : HeaderBytes;
+            if (response.Length != expectedFetchBytes)
+                throw new InvalidDataException("Storport FETCH returned an unexpected payload length.");
             byte[]? readPayload = null;
             uint completionStatus = StatusOk;
             try
@@ -148,7 +158,10 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
             PutU64(complete, 32, generation);
             if (readPayload is not null) PutU32(complete, 48, checked((uint)readPayload.Length));
             var input = readPayload is null ? complete : complete.Concat(readPayload).ToArray();
-            _ = Call(adapter, input, checked((uint)input.Length), HeaderBytes);
+            var completed = Call(adapter, input, checked((uint)input.Length), HeaderBytes);
+            ValidateHeader(completed, Complete);
+            if (GetU64(completed, 16) != session)
+                throw new InvalidDataException("Storport COMPLETE response changed the session identifier.");
         }
     }
 
@@ -164,6 +177,14 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
         if (returned < HeaderBytes || returned > outputLength)
             throw new InvalidDataException($"Storport returned an invalid response length ({returned}).");
         return output.AsSpan(0, checked((int)returned)).ToArray();
+    }
+
+    private static void ValidateHeader(byte[] header, uint expectedOperation)
+    {
+        if (header.Length < HeaderBytes || GetU32(header, 0) != HeaderBytes ||
+            GetU32(header, 4) != Version || GetU32(header, 8) != expectedOperation ||
+            GetU32(header, 60) != 0)
+            throw new InvalidDataException("Storport returned an invalid v2 transfer header.");
     }
 
     private static byte[] NewHeader(uint operation)

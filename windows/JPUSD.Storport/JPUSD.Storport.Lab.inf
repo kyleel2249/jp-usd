@@ -22,9 +22,9 @@ DefaultDestDir=13
 DriverCopy=13
 
 [Manufacturer]
-%Provider%=Models,NTamd64
+%Provider%=Models,NTamd64.10.0...16299
 
-[Models.NTamd64]
+[Models.NTamd64.10.0...16299]
 %DeviceDescription%=JPUSD_Install.NT,Root\JPUSDStorportLab
 
 [ControlFlags]

@@ -4,7 +4,7 @@
 #include "JPUSD.Storport.ControlProtocol.h"
 
 C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_REQUEST) == 24);
-C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_RESPONSE) == 32);
+C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_RESPONSE) == 40);
 
 /*
  * JP-USD Storport virtual miniport integration milestone.
@@ -259,6 +259,7 @@ JpusdHwProcessServiceRequest(PVOID DeviceExtension, PVOID IrpPointer)
     response.AdapterState = (ULONG)InterlockedCompareExchange(
         &extension->LifecycleState, 0, 0);
     response.Capabilities = 0; /* No block backend is attached yet. */
+    response.RequestId = request.RequestId;
     response.Generation = 0;
 
     RtlCopyMemory(systemBuffer, &response, sizeof(response));

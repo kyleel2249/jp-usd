@@ -67,3 +67,10 @@ No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.
 - **Critical boundary:** the current I/O class is a transport contract/wrapper. No native Windows partition-handle transport is implemented yet. It does not open PhysicalDrive or a guessed partition path. The mapping result is `MAPPED_NOT_IO_READY`, with `io_enabled=false`. The optional Storport worker remains file-backed and must not attach these GPT members.
 - Pending next: implement a native Windows transport that safely obtains and locks the exact partition handle, revalidates device/partition IOCTL identity, provides bounded overlapped I/O and durable flush, and has explicit cancellation/rundown/surprise-removal semantics. Only after that may the committed map be attached to the Storport path.
 - These host tests do not establish physical Windows device correctness, data durability under power loss, or kernel safety. Driver Verifier, HLK, hardware compatibility, signing and Microsoft certification remain release gates.
+
+## Storport fail-closed publication gate (2026-12-12)
+- Added `JPUSD_ENABLE_LAB_DATA_PLANE` to the Storport miniport project with a default value of `0`.
+- In the default build, v2 ATTACH returns `JPUSD_XFER_STATUS_DISABLED`; no session or capacity is published and the miniport does not trigger a LUN rescan.
+- The optional service worker now treats this response as a terminal disabled state and stops without retrying.
+- A separate explicit MSBuild property `JPUSD_ENABLE_LAB_DATA_PLANE=1` exists only for isolated lab VM integration builds. Normal CI and installer builds leave it disabled.
+- This directly enforces the requested fail-closed behavior while physical partition transport and kernel integration remain unvalidated. It is not a claim that a Windows virtual disk is functioning.

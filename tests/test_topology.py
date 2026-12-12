@@ -71,6 +71,26 @@ class StorageTopologyTests(unittest.TestCase):
             with self.assertRaises(TopologyError):
                 self.catalog.assign_to_pool(identity, pool["pool_id"], confirmation=identity)
 
+    def test_redundant_pool_rejects_removable_or_unknown_media(self):
+        self.catalog.import_inventory(inventory(disk(0, isRemovable=True)))
+        pool = self.catalog.create_pool("Redundant", layout="mirror")
+        with self.assertRaises(TopologyError):
+            self.catalog.assign_to_pool("disk-id-0", pool["pool_id"], confirmation="disk-id-0")
+
+    def test_pool_rejects_inconsistent_sector_geometry_and_unknown_health(self):
+        self.catalog.import_inventory(inventory(
+            disk(0, physicalSectorSize=512, logicalSectorSize=4096),
+            disk(1)
+        ))
+        pool = self.catalog.create_pool("Geometry")
+        with self.assertRaises(TopologyError):
+            self.catalog.assign_to_pool("disk-id-0", pool["pool_id"], confirmation="disk-id-0")
+        unknown = inventory(disk(2))
+        unknown["physicalDisks"][0]["healthStatus"] = "Unknown"
+        self.catalog.import_inventory(unknown)
+        with self.assertRaises(TopologyError):
+            self.catalog.assign_to_pool("disk-id-2", pool["pool_id"], confirmation="disk-id-2")
+
     def test_typed_identity_confirmation_is_mandatory(self):
         self.catalog.import_inventory(inventory(disk(0)))
         pool = self.catalog.create_pool("Pool")

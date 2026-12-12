@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
     paths: ['windows/**','jpstorage/**','ui/**','.github/workflows/windows-exe.yml','docs/**']
+  pull_request:
+    paths: ['windows/**','jpstorage/**','ui/**','.github/workflows/windows-exe.yml','docs/**']
   workflow_dispatch:
 permissions:
   contents: read

@@ -76,3 +76,12 @@ The miniport must register as a virtual adapter using the Storport-supported vir
 ## Current repository truth
 
 The current `windows/JPUSD.Driver/JPUSD.Driver.c` is a WDM no-device foundation: it completes create/close and rejects other IRPs. It has no Storport callbacks, no adapter, no LUN, no disk geometry and no block I/O. The existing successful WDK workflow proves only that this foundation compiles. The document above is the implementation contract, not evidence that the miniport exists.
+
+## Microsoft implementation references
+
+- [Implementing a Storport virtual miniport driver](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/initialization-of-storage-virtual-miniport-drivers): required VMiniport callbacks, `HW_INITIALIZATION_DATA`, `AdapterInterfaceType = Internal`, `HwBuildIo = NULL`, and `VirtualDevice = TRUE`.
+- [Storport miniport driver routines](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/storport-miniport-driver-routines): queue behavior and Storport-specific callback differences.
+- [HW_STARTIO callback](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/storport/nc-storport-hw_startio): virtual miniport IRQL and SRB completion expectations.
+- [SCSI_REQUEST_BLOCK](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/storport/ns-storport-_scsi_request_block): request structure and supported SRB function semantics.
+
+These references define the Windows interface contract. They do not constitute implementation or test evidence for JP-USD.

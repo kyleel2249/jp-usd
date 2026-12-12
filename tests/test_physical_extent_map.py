@@ -95,7 +95,7 @@ class PhysicalExtentMapTests(unittest.TestCase):
     def test_rejects_conflicting_identity_for_existing_member(self):
         self.mapper.register_verified_reservation(provider_result())
         with self.assertRaises(PhysicalExtentError):
-            self.mapper.register_verified_reservation(provider_result(DiskUniqueId="different-disk"))
+            self.mapper.register_verified_reservation(provider_result(LayoutSha256="b" * 64))
 
     def test_backend_open_requires_committed_map_and_is_fenced_after_release(self):
         result = provider_result()

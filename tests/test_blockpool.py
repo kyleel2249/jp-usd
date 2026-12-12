@@ -47,6 +47,22 @@ class ExtentBlockPoolTests(unittest.TestCase):
         with self.assertRaises(MemberOffline):
             self.pool.flush()
 
+    def test_member_wal_is_replayed_through_extent_mapping(self):
+        self.pool.allocate()
+        device = self.pool._device_for("disk-a")
+        payload = b"R" * 4096
+        device._write_wal(0, payload)
+        self.assertEqual(self.pool.read(0, 4096), payload)
+        self.assertFalse(device.wal_path.exists())
+
+    def test_missing_member_is_not_silently_recreated(self):
+        self.pool.allocate()
+        self.a.unlink()
+        reopened = ExtentBlockPool(self.root / "metadata", extent_bytes=4096)
+        with self.assertRaises(MemberOffline):
+            reopened.read(0, 4096)
+        self.assertFalse(self.a.exists())
+
     def test_raw_device_path_is_not_accepted(self):
         with self.assertRaises((FileNotFoundError, BlockPoolError)):
             self.pool.add_member("raw", r"\\.\PhysicalDrive0")

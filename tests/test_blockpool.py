@@ -73,8 +73,10 @@ class ExtentBlockPoolTests(unittest.TestCase):
         self.assertFalse(self.a.exists())
 
     def test_raw_device_path_is_not_accepted(self):
-        with self.assertRaises((FileNotFoundError, BlockPoolError)):
+        with self.assertRaises(BlockPoolError):
             self.pool.add_member("raw", r"\\.\PhysicalDrive0")
+        with self.assertRaises(BlockPoolError):
+            self.pool.add_member("raw-globalroot", r"\\?\GLOBALROOT\Device\Harddisk0\Partition0")
 
     def test_member_image_creation_never_overwrites(self):
         with self.assertRaises(FileExistsError):

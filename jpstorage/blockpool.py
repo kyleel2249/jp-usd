@@ -116,7 +116,7 @@ class ExtentBlockPool:
         return target
 
     def add_member(self, member_id: str, backing_file: str | os.PathLike[str],
-                   *, sector_size: int = 512, failure_domain: str | None = None) -> dict:
+                   *, sector_size: int = 512) -> dict:
         """Register an existing regular backing file without resizing or formatting it."""
         if not member_id or not member_id.strip():
             raise ValueError("member_id is required")
@@ -141,7 +141,7 @@ class ExtentBlockPool:
             )
             db.commit()
         return {"member_id": member_id, "capacity_bytes": size, "sector_size": sector_size,
-                "failure_domain": failure_domain, "backend": "regular-file-reference"}
+                "backend": "regular-file-reference"}
 
     def members(self) -> list[dict]:
         with self._db() as db:

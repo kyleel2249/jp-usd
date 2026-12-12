@@ -57,7 +57,7 @@ $results | ConvertTo-Json -Depth 4
  } |
             Select-Object -First 1
         if (-not $infVerif) {
-            $toolRoot = Join-Path $env:ProgramFiles '(x86)\Windows Kits\10\Tools'
+            $toolRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Tools'
             if (Test-Path -LiteralPath $toolRoot) {
                 $infVerif = Get-ChildItem -Path $toolRoot -Filter InfVerif.exe -File -Recurse -ErrorAction SilentlyContinue |
                     Where-Object { $_.FullName -match '[\\/]x64[\\/]InfVerif\.exe    }

@@ -23,19 +23,19 @@ class ExtentBlockPoolTests(unittest.TestCase):
         self.assertEqual(allocation["allocated_bytes"], 16384)
         mapping = self.pool.mapping()
         self.assertEqual([e["logical_start"] for e in mapping], [0, 4096, 8192, 12288])
-        payload = bytes((i % 251 for i in range(1024)))
-        self.pool.write(4096 - 512, payload)
-        self.assertEqual(self.pool.read(4096 - 512, len(payload)), payload)
+        payload = bytes((i % 251 for i in range(8192)))
+        self.pool.write(4096, payload)
+        self.assertEqual(self.pool.read(4096, len(payload)), payload)
         self.pool.flush()
 
         reopened = ExtentBlockPool(self.root / "metadata", extent_bytes=4096)
         self.assertEqual(reopened.capacity()["capacity_bytes"], 16384)
-        self.assertEqual(reopened.read(4096 - 512, len(payload)), payload)
+        self.assertEqual(reopened.read(4096, len(payload)), payload)
 
     def test_unaligned_and_out_of_range_io_rejected(self):
         self.pool.allocate()
         with self.assertRaises(ValueError):
-            self.pool.read(1, 512)
+            self.pool.read(512, 512)
         with self.assertRaises(BlockPoolError):
             self.pool.read(16384, 512)
 

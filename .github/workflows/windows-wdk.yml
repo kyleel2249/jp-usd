@@ -16,16 +16,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
-      - name: Initialize MSVC developer environment
-        uses: ilammy/msvc-dev-cmd@v1
       - name: Compile and run portable SCSI CDB protocol tests
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force artifacts/scsi-tests | Out-Null
-          cl.exe /nologo /W4 /WX /TC /I windows/JPUSD.Driver tests/scsi_protocol_tests.c windows/JPUSD.Driver/JPUSD.ScsiProtocol.c /Fe:artifacts/scsi-tests/scsi_protocol_tests.exe
-          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol test compilation failed.' }
-          & artifacts/scsi-tests/scsi_protocol_tests.exe
-          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol regression tests failed.' }
+          $vswhere = Join-Path $env:ProgramFiles\'Microsoft Visual Studio\Installer' 'vswhere.exe'
+          if (-not (Test-Path $vswhere)) { $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe' }
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          if (-not $vs) { throw 'Visual Studio installation was not found.' }
+          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $cmd = 'call "' + $devCmd + '" -arch=x64 && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Driver tests\scsi_protocol_tests.c windows\JPUSD.Driver\JPUSD.ScsiProtocol.c /Fe:artifacts\scsi-tests\scsi_protocol_tests.exe && artifacts\scsi-tests\scsi_protocol_tests.exe'
+          cmd.exe /d /s /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw 'SCSI CDB protocol compile or regression tests failed.' }
       - name: Verify WDK project and build prerequisites
         shell: powershell
         run: .\windows\Test-WdkEnvironment.ps1

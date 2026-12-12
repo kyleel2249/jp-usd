@@ -98,7 +98,7 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
             PutU64(fetch, 16, session);
             var response = Call(adapter, fetch, HeaderBytes, HeaderBytes + MaxTransfer);
             var status = GetU32(response, 12);
-            if (status == StatusEmpty)
+            if (status == StatusEmpty || status == 2 /* stale request reclaimed by timeout/reset */)
             {
                 await Task.Delay(10, token);
                 continue;

@@ -20,7 +20,8 @@ param(
   [string]$ReservationId,
   [string]$ConfirmDiskUniqueId,
   [switch]$Execute,
-  [switch]$AcknowledgeVerifiedBackup
+  [switch]$AcknowledgeVerifiedBackup,
+  [switch]$AcknowledgeReservationDataLoss
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -152,7 +153,7 @@ if ($Action -eq 'Reserve') {
   if ($gap.Count -ne 1) { throw 'Requested range is not wholly inside one currently unallocated GPT gap.' }
   $op = "Create unformatted JP-USD reservation partition at byte offset $OffsetBytes length $LengthBytes"
   if ($PSCmdlet.ShouldProcess($DiskUniqueId,$op)) {
-    $created = New-Partition -DiskNumber $disk.Number -Offset $OffsetBytes -Size $LengthBytes -GptType $script:JPUSDPartitionType -ErrorAction Stop
+    $created = New-Partition -DiskNumber $disk.Number -Offset $OffsetBytes -Size $LengthBytes -GptType $script:JPUSDPartitionType -NoDefaultDriveLetter -ErrorAction Stop
     $verify = Get-LayoutSnapshot (Get-Disk -Number $disk.Number)
     if ($verify.Fingerprint -eq $snapshot.Fingerprint) { throw 'Partition command returned but GPT layout fingerprint did not change; inspect disk before retrying.' }
     [pscustomobject]@{
@@ -167,6 +168,7 @@ if ($Action -eq 'Reserve') {
 }
 
 if ($Action -eq 'Release') {
+  if (-not $AcknowledgeReservationDataLoss) { throw 'Release requires -AcknowledgeReservationDataLoss because removing the GPT entry discards the reserved address range.' }
   if ([string]::IsNullOrWhiteSpace($ReservationId)) { throw 'Release requires exact ReservationId (GPT partition GUID).' }
   $matches = @(Get-Partition -DiskNumber $disk.Number | Where-Object {
     ([string]$_.Guid).Trim('{}') -ieq $ReservationId.Trim('{}') -and

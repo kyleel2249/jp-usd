@@ -17,11 +17,11 @@ static void boot(void)
     PORT_CONFIGURATION_INFORMATION config; BOOLEAN again;
     memset(&X, 0, sizeof X); memset(&config, 0, sizeof config);
     CHECK(JpusdVirtualFindAdapter(&X, 0, 0, 0, 0, &config, &again) == SP_RETURN_FOUND);
-    CHECK(JpusdHwInitialize(&X) && X.Timer.Armed);
+    CHECK(JpusdHwInitialize(&X) && StorPortTestTimerArmed(X.TimerHandle));
 }
 static void tick(int seconds)
 {
-    while (seconds-- > 0) X.TimerDpc.Routine(&X.TimerDpc, X.TimerDpc.Context, 0, 0);
+    while (seconds-- > 0) StorPortTestFireTimer(X.TimerHandle);
 }
 static NTSTATUS ioctl(JPUSD_XFER_HEADER *h, const void *payload, ULONG length)
 {
@@ -164,7 +164,7 @@ int main(void)
     CHECK(h.Status == JPUSD_XFER_STATUS_BAD_SESSION);
     attach();
     JpusdHwAdapterControl(&X, ScsiStopAdapter, 0);
-    CHECK(!X.Timer.Armed && X.SessionId == 0);
+    CHECK(!StorPortTestTimerArmed(X.TimerHandle) && X.SessionId == 0);
     JpusdHwFreeAdapterResources(&X);
 
     if (failures) { printf("%d failure(s)\n", failures); return 1; }

@@ -1,26 +1,30 @@
-# JP-USD — Storage Engineering Platform
+# JP-USD — Windows-first Storage Engineering Platform
 
-**Status: transactional file-pooling prototype with guarded device-operation planning. Not a production virtual block device or certified storage product.**
+**Status: Windows-native service and WPF control-plane source added; transactional file-pooling prototype and guarded device-operation planning. Not yet a production virtual block device or certified storage product.**
 
-Implemented: read-only Windows storage inventory; SQLite WAL/FULL metadata; directory-backed storage members; whole-file allocation; synchronous replicas; SHA-256 verification; staged writes and transaction journal; recovery reconciliation; loopback-only management API; guarded disk-operation planning with stable identity, boot/system and protected-volume checks, restore-tested backup evidence and hash-chained audit; exact-match firmware manifest/hash/signature-callback validation (validation only); CI unit tests.
+## Windows-first source projects
+- windows/JPUSD.Service — .NET 8 Windows Service with SYSTEM/Administrators-only named-pipe ACL and fixed, read-only Get-Disk inventory command.
+- windows/JPUSD.Desktop — native WPF desktop client for service status and physical-disk inventory.
+- windows/Install-JPUSD.ps1 — elevated build/register bootstrap; it does not install a kernel driver.
+- .github/workflows/windows-native.yml — Windows runner builds service and desktop projects.
 
-Install and run (Python 3.10+):
-
-```powershell
-python -m pip install .
-python -m jpstorage.service --root "$env:LOCALAPPDATA\JP-USD\metadata" --host 127.0.0.1 --port 8765
-```
-
-Inventory:
+Build on Windows with .NET 8 SDK:
 
 ```powershell
-.\windows\Get-StorageInventory.ps1 -OutputPath .\storage-inventory.json
+dotnet build .\windows\JPUSD.Service\JPUSD.Service.csproj -c Release
+dotnet build .\windows\JPUSD.Desktop\JPUSD.Desktop.csproj -c Release
 ```
 
-Tests:
+Register the service from an elevated PowerShell session after a successful build:
 
-```bash
-python -m unittest discover -s tests -v
+```powershell
+.\windows\Install-JPUSD.ps1
 ```
 
-Not implemented: native Windows service/IOCTL; Storport/KMDF virtual block driver or OS-visible unified disk; block RAID/parity/quorum/snapshots; destructive raw-disk executor or firmware flashing; native desktop application backend; Driver Verifier/HLK/hardware validation; publisher signing/WHQL; live trading integration. See docs/IMPLEMENTATION_STATUS.md, docs/ADMIN_OPERATIONS.md and driver/WDK_BUILD.md.
+The installer script rebuilds both projects and registers the service. Launch the WPF app separately from its build output.
+
+## Existing prototype
+Python 3.10+: SQLite WAL/FULL metadata, directory-backed storage members, whole-file allocation, synchronous replicas, SHA-256 verification, staged writes, transaction journal/reconciliation, loopback management API, guarded disk-operation planning and file-backed RAID-5 reference tests.
+
+## Not yet implemented
+No compiled Storport/KMDF driver, OS-visible unified disk, kernel-integrated block RAID, production crash-consistent block recovery, full storage service control plane, complete desktop workflows, Driver Verifier/HLK/hardware validation, production signing, WHQL/attestation or signed production installer. See docs/IMPLEMENTATION_STATUS.md and docs/PRODUCTION_RELEASE_GATES.md.

@@ -14,6 +14,15 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Validate WDK project metadata
+        shell: powershell
+        run: |
+          [xml]$project = Get-Content windows/JPUSD.Driver/JPUSD.Driver.vcxproj -Raw
+          $ns = New-Object System.Xml.XmlNamespaceManager($project.NameTable)
+          $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
+          if (-not $project.SelectSingleNode('//m:DriverType[text()="WDM"]',$ns)) { throw 'WDK project must declare WDM driver type.' }
+          if (-not $project.SelectSingleNode('//m:TreatWarningAsError[text()="true"]',$ns)) { throw 'WDK project must treat compiler warnings as errors.' }
+          if (-not (Test-Path windows/JPUSD.Driver/JPUSD.Driver.c)) { throw 'WDK driver source is missing.' }
       - name: Build Windows service
         run: dotnet build windows/JPUSD.Service/JPUSD.Service.csproj -c Release
       - name: Build WPF desktop

@@ -8,7 +8,7 @@ typedef PVOID PSCSI_REQUEST_BLOCK;
 #define KeMemoryBarrier() MemoryBarrier()
 #define RtlZeroMemory(Destination, Length) ZeroMemory((Destination), (Length))
 #else
-#include <ntddk.h>
+#include <storport.h>
 #endif
 #ifndef _IRQL_requires_max_
 #define _IRQL_requires_max_(Level)

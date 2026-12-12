@@ -29,6 +29,8 @@ internal sealed class DurableFileBlockStore : IDisposable
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var existed = File.Exists(fullPath);
+        if (existed && (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Backing file cannot be a reparse point.");
         _data = new FileStream(fullPath, existed ? FileMode.Open : FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.Read, 4096, FileOptions.RandomAccess | FileOptions.WriteThrough);
         try
@@ -52,6 +54,7 @@ internal sealed class DurableFileBlockStore : IDisposable
         }
         catch
         {
+            _wal?.Dispose();
             _data.Dispose();
             throw;
         }
@@ -106,7 +109,13 @@ internal sealed class DurableFileBlockStore : IDisposable
             ValidateRange(lba, length);
             var offset = checked((long)lba * _blockSize);
             var result = new byte[length];
-            RandomAccess.Read(_data.SafeFileHandle, result, offset);
+            var completed = 0;
+            while (completed < result.Length)
+            {
+                var read = RandomAccess.Read(_data.SafeFileHandle, result.AsSpan(completed), offset + completed);
+                if (read == 0) throw new EndOfStreamException("Backing file ended before the requested block range.");
+                completed += read;
+            }
             return result;
         }
     }

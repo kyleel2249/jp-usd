@@ -38,13 +38,7 @@ jobs:
           languages: cpp
           build-mode: manual
           queries: security-extended
-          packs: microsoft/windows-drivers@1.10.0:windows-driver-suites/mustfix.qls
-      - name: Download Windows driver query library dependency
-        shell: powershell
-        run: |
-          $codeql = Get-Command codeql.exe -ErrorAction Stop
-          & $codeql.Source pack download microsoft/cpp-queries@0.0.5
-          if ($LASTEXITCODE -ne 0) { throw "Failed to download microsoft/cpp-queries@0.0.5 (exit $LASTEXITCODE)" }
+          packs: microsoft/windows-drivers@1.10.0:windows-driver-suites/mustfix.qls,microsoft/cpp-queries@0.0.5:Diagnostics
       - name: Build WDM and Storport driver sources under CodeQL tracing
         shell: powershell
         run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64

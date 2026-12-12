@@ -3,8 +3,9 @@
 This module exercises virtual-LBA mapping and block I/O semantics against regular
 backing files. It is NOT a physical-disk allocator, kernel driver, or production
 Storport backend. Physical members must never be passed here as raw device paths.
-A multi-extent write is durable per member segment but is not atomic across all
-members; a mid-request failure can leave earlier segments written.
+A multi-extent write checks every target member before writing, and is durable per
+member segment, but is not atomic: an I/O failure part-way through can leave
+earlier segments written.
 """
 from __future__ import annotations
 
@@ -201,18 +202,20 @@ class ExtentBlockPool:
             members = db.execute("SELECT * FROM members WHERE online=1 ORDER BY member_id").fetchall()
             for member in members:
                 free = member["capacity_bytes"] - member["next_offset"]
+                offset = member["next_offset"]
                 while free >= self.extent_bytes and remaining >= self.extent_bytes:
                     length = self.extent_bytes
                     db.execute(
                         "INSERT INTO extents(logical_start,length,member_id,member_offset,state) "
                         "VALUES(?,?,?,?, 'ACTIVE')",
-                        (logical, length, member["member_id"], member["next_offset"]),
+                        (logical, length, member["member_id"], offset),
                     )
                     db.execute("UPDATE members SET next_offset=next_offset+? WHERE member_id=?",
                                (length, member["member_id"]))
                     created.append({"logical_start": logical, "length": length,
                                     "member_id": member["member_id"],
-                                    "member_offset": member["next_offset"]})
+                                    "member_offset": offset})
+                    offset += length
                     logical += length
                     added += length
                     free -= length
@@ -251,6 +254,8 @@ class ExtentBlockPool:
     def _device_for(self, member_id: str) -> DurableFileBlockDevice:
         cached = self._devices.get(member_id)
         if cached is not None:
+            if not cached.path.is_file():
+                raise MemberOffline(f"Backing member {member_id} is missing; refusing to recreate it.")
             return cached
         with self._db() as db:
             member = db.execute("SELECT path,capacity_bytes,sector_size FROM members WHERE member_id=?",
@@ -300,9 +305,13 @@ class ExtentBlockPool:
         payload = memoryview(data)
         self._validate_io(offset, len(payload))
         with self._lock:
+            # Resolve every segment and device first, so an offline or missing
+            # member is reported before any byte has been written.
+            targets = [(self._device_for(extent["member_id"]), physical, count)
+                       for extent, physical, count in self._segments(offset, len(payload))]
             cursor = 0
-            for extent, physical, count in self._segments(offset, len(payload)):
-                self._device_for(extent["member_id"]).write(physical, payload[cursor:cursor + count])
+            for device, physical, count in targets:
+                device.write(physical, payload[cursor:cursor + count])
                 cursor += count
             with self._db() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "

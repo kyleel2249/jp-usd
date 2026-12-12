@@ -1,5 +1,8 @@
 #include <ntddk.h>
-/* WDK toolchain foundation only: no device object, disk, IOCTL, or storage I/O. */
+/* WDK toolchain foundation only: no device object, disk, IOCTL, or storage I/O.
+ * Portable SCSI parsing is host-tested in a separate executable; it is not
+ * linked into this WDM smoke-test driver. No Storport miniport exists yet.
+ */
 static NTSTATUS JpusdUnsupported(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
     UNREFERENCED_PARAMETER(DeviceObject);
     Irp->IoStatus.Status=STATUS_INVALID_DEVICE_REQUEST;

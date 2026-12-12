@@ -57,6 +57,7 @@ jobs:
           Copy-Item dist/JPUSD.PoolService.exe artifacts/package/pool/JPUSD.PoolService.exe
           Copy-Item windows/Install-JPUSD.ps1 artifacts/package/Install-JPUSD.ps1
           Copy-Item windows/Rollback-JPUSD.ps1 artifacts/package/Rollback-JPUSD.ps1
+          Copy-Item windows/Configure-StorportLab.ps1 artifacts/package/Configure-StorportLab.ps1
           Copy-Item README.md artifacts/package/README.md
           foreach($file in @('artifacts/package/service/JPUSD.Service.exe','artifacts/package/desktop/JPUSD.Desktop.exe','artifacts/package/pool/JPUSD.PoolService.exe')) { if (-not (Test-Path $file)) { throw "Published EXE missing: $file" } }
           Compress-Archive -Path artifacts/package/* -DestinationPath artifacts/JP-USD-Windows-x64.zip -Force

@@ -42,8 +42,10 @@
   <ItemGroup>
     <ClCompile Include="JPUSD.Storport.c" />
     <ClCompile Include="JPUSD.RequestEngine.c" />
+    <ClCompile Include="JPUSD.Transport.c" />
     <ClInclude Include="JPUSD.Storport.ControlProtocol.h" />
     <ClInclude Include="JPUSD.RequestEngine.h" />
+    <ClInclude Include="JPUSD.Transport.h" />
     <Inf Include="JPUSD.Storport.Lab.inf" />
     <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver' or '$(ConfigurationType)'=='DynamicLibrary'" />
   </ItemGroup>

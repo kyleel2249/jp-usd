@@ -56,21 +56,23 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $pfx=Join-Path $env:RUNNER_TEMP 'jpusd-release-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:JPUSD_SIGN_CERT_BASE64))
-          $secure=ConvertTo-SecureString $env:JPUSD_SIGN_CERT_PASSWORD -AsPlainText -Force
-          $pfxData=Get-PfxData -FilePath $pfx -Password $secure
-          $thumb=$pfxData.EndEntityCertificates[0].Thumbprint.Replace(' ','').ToUpperInvariant()
-          if($thumb -ne $env:JPUSD_SIGN_CERT_THUMBPRINT.Replace(' ','').ToUpperInvariant()){throw 'Publisher certificate thumbprint mismatch.'}
-          $signtool=(Get-Command signtool.exe -ErrorAction Stop).Source
-          $files=@('artifacts/driver/Release/JPUSD.Foundation.sys','windows/JPUSD.Driver/package/JPUSD.cat','windows/JPUSD.Service/bin/Release/net8.0-windows/JPUSD.Service.exe','windows/JPUSD.Desktop/bin/Release/net8.0-windows/JPUSD.Desktop.exe')
-          foreach($file in $files){
-            if(-not(Test-Path $file)){throw "Release artifact missing: $file"}
-            & $signtool sign /f $pfx /p $env:JPUSD_SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file
-            if($LASTEXITCODE -ne 0){throw "Signing failed: $file"}
-            & $signtool verify /pa /v $file
-            if($LASTEXITCODE -ne 0){throw "Signature verification failed: $file"}
-          }
-          Remove-Item $pfx -Force
+          try {
+            [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:JPUSD_SIGN_CERT_BASE64))
+            $secure=ConvertTo-SecureString $env:JPUSD_SIGN_CERT_PASSWORD -AsPlainText -Force
+            $pfxData=Get-PfxData -FilePath $pfx -Password $secure
+            $thumb=$pfxData.EndEntityCertificates[0].Thumbprint.Replace(' ','').ToUpperInvariant()
+            if($thumb -ne $env:JPUSD_SIGN_CERT_THUMBPRINT.Replace(' ','').ToUpperInvariant()){throw 'Publisher certificate thumbprint mismatch.'}
+            $signtool=(Get-Command signtool.exe -ErrorAction Stop).Source
+            $files=@('artifacts/driver/Release/JPUSD.Foundation.sys','windows/JPUSD.Driver/package/JPUSD.cat','windows/JPUSD.Service/bin/Release/net8.0-windows/JPUSD.Service.exe','windows/JPUSD.Desktop/bin/Release/net8.0-windows/JPUSD.Desktop.exe')
+            foreach($file in $files){
+              if(-not(Test-Path $file)){throw "Release artifact missing: $file"}
+              & $signtool sign /f $pfx /p $env:JPUSD_SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file
+              if($LASTEXITCODE -ne 0){throw "Signing failed: $file"}
+              if($file.EndsWith('.sys') -or $file.EndsWith('.cat')) { & $signtool verify /kp /v $file }
+              else { & $signtool verify /pa /v $file }
+              if($LASTEXITCODE -ne 0){throw "Signature verification failed: $file"}
+            }
+          } finally { if(Test-Path $pfx){Remove-Item $pfx -Force} }
       - name: Assemble release archive
         shell: powershell
         run: |

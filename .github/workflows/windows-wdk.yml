@@ -3,14 +3,13 @@ on:
   push:
     branches: [main]
     paths: ['windows/JPUSD.Driver/**','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
-  pull_request:
-    paths: ['windows/JPUSD.Driver/**','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   wdk-build:
-    # Dedicated isolated runner; install and maintain matching Visual Studio, SDK and WDK.
+    # Never execute pull-request code on this privileged self-hosted runner.
+    # Dedicated isolated runner labels: self-hosted, windows, x64, wdk.
     runs-on: [self-hosted, windows, x64, wdk]
     timeout-minutes: 30
     steps:

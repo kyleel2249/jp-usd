@@ -9,6 +9,7 @@ earlier segments written.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
 import threading
@@ -93,6 +94,12 @@ class ExtentBlockPool:
                     byte_length INTEGER NOT NULL,
                     status TEXT NOT NULL,
                     created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS free_extents(
+                    member_id TEXT NOT NULL REFERENCES members(member_id) ON DELETE CASCADE,
+                    member_offset INTEGER NOT NULL,
+                    length INTEGER NOT NULL,
+                    PRIMARY KEY(member_id,member_offset)
                 );
             """)
             row = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
@@ -205,6 +212,31 @@ class ExtentBlockPool:
             created = []
             members = db.execute("SELECT * FROM members WHERE online=1 ORDER BY member_id").fetchall()
             for member in members:
+                # Reuse verified, evacuated ranges before extending the member's
+                # append-only high-water mark.
+                free_rows = db.execute(
+                    "SELECT member_offset,length FROM free_extents WHERE member_id=? ORDER BY member_offset",
+                    (member["member_id"],)
+                ).fetchall()
+                for free_row in free_rows:
+                    free_offset, free_length = free_row["member_offset"], free_row["length"]
+                    while free_length >= self.extent_bytes and remaining >= self.extent_bytes:
+                        length = self.extent_bytes
+                        db.execute(
+                            "INSERT INTO extents(logical_start,length,member_id,member_offset,state) "
+                            "VALUES(?,?,?,?, 'ACTIVE')",
+                            (logical, length, member["member_id"], free_offset),
+                        )
+                        free_offset += length
+                        free_length -= length
+                        logical += length
+                        added += length
+                        remaining -= length
+                    db.execute("DELETE FROM free_extents WHERE member_id=? AND member_offset=?",
+                               (member["member_id"], free_row["member_offset"]))
+                    if free_length:
+                        db.execute("INSERT INTO free_extents(member_id,member_offset,length) VALUES(?,?,?)",
+                                   (member["member_id"], free_offset, free_length))
                 free = member["capacity_bytes"] - member["next_offset"]
                 offset = member["next_offset"]
                 while free >= self.extent_bytes and remaining >= self.extent_bytes:
@@ -340,11 +372,11 @@ class ExtentBlockPool:
                 raise KeyError(member_id)
 
     def evacuate_member(self, member_id: str) -> dict:
-        """Move every extent off a member onto free space elsewhere.
+        """Copy, flush, read-back verify, then atomically remap each live extent.
 
-        Each extent is copied and made durable before its mapping is switched,
-        so an interruption leaves the old mapping intact and the call can be
-        repeated. The member must still be online and readable.
+        The source mapping remains authoritative until destination bytes match
+        the source SHA-256. The mapping change and source-range release commit in
+        one SQLite transaction. A failed copy rolls back destination allocation.
         """
         moved = 0
         with self._lock:
@@ -354,30 +386,78 @@ class ExtentBlockPool:
             if not members[member_id]["online"]:
                 raise MemberOffline(f"Member {member_id} is offline; it cannot be evacuated.")
             mine = [e for e in self.mapping() if e["member_id"] == member_id]
-            free = sum(m["capacity_bytes"] - m["next_offset"] for m in members.values()
-                       if m["online"] and m["member_id"] != member_id)
-            if free < sum(e["length"] for e in mine):
+            free_elsewhere = 0
+            for m in members.values():
+                if m["online"] and m["member_id"] != member_id:
+                    free_elsewhere += m["capacity_bytes"] - m["next_offset"]
+                    with self._db() as db:
+                        row = db.execute("SELECT COALESCE(SUM(length),0) AS n FROM free_extents WHERE member_id=?",
+                                         (m["member_id"],)).fetchone()
+                        free_elsewhere += int(row["n"])
+            if free_elsewhere < sum(e["length"] for e in mine):
                 raise BlockPoolError("Not enough free space on other members to evacuate.")
             source = self._device_for(member_id)
             for extent in mine:
-                target = next((m for m in self.members()
-                               if m["online"] and m["member_id"] != member_id
-                               and m["capacity_bytes"] - m["next_offset"] >= extent["length"]), None)
-                if target is None:
-                    raise BlockPoolError("Free space is too fragmented to evacuate the next extent.")
-                destination = self._device_for(target["member_id"])
-                destination.write(target["next_offset"],
-                                  source.read(extent["member_offset"], extent["length"]))
-                destination.flush()
+                payload = source.read(extent["member_offset"], extent["length"])
+                if len(payload) != extent["length"]:
+                    raise BlockPoolError("Short read while evacuating source extent.")
+                digest = hashlib.sha256(payload).digest()
+                committed = False
                 with self._db() as db:
                     db.execute("BEGIN IMMEDIATE")
+                    candidates = db.execute(
+                        "SELECT * FROM members WHERE online=1 AND member_id<>? ORDER BY member_id",
+                        (member_id,)
+                    ).fetchall()
+                    target = None
+                    target_offset = None
+                    for candidate in candidates:
+                        free_row = db.execute(
+                            "SELECT member_offset,length FROM free_extents WHERE member_id=? AND length>=? "
+                            "ORDER BY member_offset LIMIT 1",
+                            (candidate["member_id"], extent["length"])
+                        ).fetchone()
+                        if free_row:
+                            target = candidate
+                            target_offset = int(free_row["member_offset"])
+                            remain = int(free_row["length"]) - extent["length"]
+                            db.execute("DELETE FROM free_extents WHERE member_id=? AND member_offset=?",
+                                       (candidate["member_id"], target_offset))
+                            if remain:
+                                db.execute("INSERT INTO free_extents(member_id,member_offset,length) VALUES(?,?,?)",
+                                           (candidate["member_id"], target_offset + extent["length"], remain))
+                            break
+                        if candidate["capacity_bytes"] - candidate["next_offset"] >= extent["length"]:
+                            target = candidate
+                            target_offset = int(candidate["next_offset"])
+                            db.execute("UPDATE members SET next_offset=next_offset+? WHERE member_id=?",
+                                       (extent["length"], candidate["member_id"]))
+                            break
+                    if target is None:
+                        db.rollback()
+                        raise BlockPoolError("Free space is too fragmented to evacuate the next extent.")
+                    destination = self._device_for(target["member_id"])
+                    # Keep the SQLite write transaction open during the bounded
+                    # extent copy so another process cannot allocate this range.
+                    destination.write(target_offset, payload)
+                    destination.flush()
+                    verified = destination.read(target_offset, extent["length"])
+                    if len(verified) != extent["length"] or hashlib.sha256(verified).digest() != digest:
+                        db.rollback()
+                        raise BlockPoolError("Destination verification failed; source mapping was retained.")
                     db.execute("UPDATE extents SET member_id=?,member_offset=? WHERE logical_start=?",
-                               (target["member_id"], target["next_offset"], extent["logical_start"]))
-                    db.execute("UPDATE members SET next_offset=next_offset+? WHERE member_id=?",
-                               (extent["length"], target["member_id"]))
+                               (target["member_id"], target_offset, extent["logical_start"]))
+                    db.execute("INSERT INTO free_extents(member_id,member_offset,length) VALUES(?,?,?)",
+                               (member_id, extent["member_offset"], extent["length"]))
+                    db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
+                               "VALUES('MIGRATE',?,?,'VERIFIED_COMMIT')",
+                               (extent["logical_start"], extent["length"]))
                     db.commit()
-                moved += 1
-        return {"member_id": member_id, "extents_moved": moved}
+                    committed = True
+                if committed:
+                    moved += 1
+        return {"member_id": member_id, "extents_moved": moved,
+                "source_ranges_released": moved, "verification": "sha256-readback"}
 
     def remove_member(self, member_id: str) -> None:
         """Deregister an empty member. The backing file is left untouched."""

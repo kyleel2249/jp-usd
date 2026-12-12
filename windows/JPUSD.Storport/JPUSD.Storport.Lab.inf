@@ -18,8 +18,8 @@ PnpLockdown=1
 JPUSD.Storport.Lab.sys=1
 
 [DestinationDirs]
-DefaultDestDir=12
-DriverCopy=12
+DefaultDestDir=13
+DriverCopy=13
 
 [Manufacturer]
 %Provider%=Models,NTamd64
@@ -40,7 +40,7 @@ AddService=JPUSDStorport,%SPSVCINST_ASSOCSERVICE%,JPUSD_Service_Install
 ServiceType=%SERVICE_KERNEL_DRIVER%
 StartType=%SERVICE_DEMAND_START%
 ErrorControl=%SERVICE_ERROR_NORMAL%
-ServiceBinary=%12%\JPUSD.Storport.Lab.sys
+ServiceBinary=%13%\JPUSD.Storport.Lab.sys
 LoadOrderGroup="SCSI Miniport"
 AddReg=BusType_Install
 

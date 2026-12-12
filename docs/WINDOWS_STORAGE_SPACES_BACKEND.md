@@ -30,6 +30,11 @@ uses PowerShell `ShouldProcess` confirmation. It refuses to initialize a virtual
 disk that is not RAW. Creation errors are surfaced for operator inspection; the
 script does not silently delete partially created Storage Spaces objects.
 
+
+# Monitor and repair a degraded Windows virtual disk.
+.\StorageSpacesBackend.ps1 -Action Jobs
+.\StorageSpacesBackend.ps1 -Action Repair -Execute -Confirm -VirtualDiskUniqueId "virtual-disk-unique-id"
+
 ## Critical capability boundary
 
 Windows Storage Spaces consumes eligible **whole physical disks**. It cannot

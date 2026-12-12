@@ -31,7 +31,7 @@ jobs:
       - name: Verify WDK project and build prerequisites
         shell: powershell
         run: .\windows\Test-WdkEnvironment.ps1
-      - name: Restore NuGet WDK and build x64 WDM foundation
+      - name: Build WDM foundation and Storport VMiniport lab scaffold
         shell: powershell
         run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
       - name: Publish unsigned lab artifact

@@ -104,7 +104,6 @@ class DeviceSafetyTests(unittest.TestCase):
                 manifest_path=str(manifest), signature_verifier=lambda _: False
             )
 
-
     def test_audit_chain_appends_linked_entries(self):
         from jpstorage.device_safety import AuditChain
         log = AuditChain(self.root / "audit.jsonl")
@@ -114,18 +113,7 @@ class DeviceSafetyTests(unittest.TestCase):
         rows = [json.loads(line) for line in (self.root / "audit.jsonl").read_text().splitlines()]
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["previous_hash"], rows[0]["entry_hash"])
-
 
 
 if __name__ == "__main__":
     unittest.main()
-
-    def test_audit_chain_appends_linked_entries(self):
-        from jpstorage.device_safety import AuditChain
-        log = AuditChain(self.root / "audit.jsonl")
-        first = log.append({"action": "plan-created"})
-        second = log.append({"action": "plan-reviewed"})
-        self.assertNotEqual(first, second)
-        rows = [json.loads(line) for line in (self.root / "audit.jsonl").read_text().splitlines()]
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[1]["previous_hash"], rows[0]["entry_hash"])

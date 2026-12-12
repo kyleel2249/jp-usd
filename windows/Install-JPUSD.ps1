@@ -1,21 +1,61 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param([string]$Configuration="Release")
-$ErrorActionPreference="Stop"
-$root=$PSScriptRoot
-if (-not (Get-Command dotnet.exe -ErrorAction SilentlyContinue)) { throw ".NET 8 SDK is required." }
-dotnet build (Join-Path $root "JPUSD.Service\JPUSD.Service.csproj") -c $Configuration
-if ($LASTEXITCODE -ne 0) { throw "Service build failed." }
-dotnet build (Join-Path $root "JPUSD.Desktop\JPUSD.Desktop.csproj") -c $Configuration
-if ($LASTEXITCODE -ne 0) { throw "Desktop build failed." }
-$service=Join-Path $root "JPUSD.Service\bin\$Configuration\net8.0-windows\JPUSD.Service.exe"
-$desktop=Join-Path $root "JPUSD.Desktop\bin\$Configuration\net8.0-windows\JPUSD.Desktop.exe"
-if (-not (Test-Path $service) -or -not (Test-Path $desktop)) { throw "Build outputs missing." }
-$existing=Get-Service -Name "JPUSDStorage" -ErrorAction SilentlyContinue
-if ($existing) { Stop-Service JPUSDStorage -Force -ErrorAction SilentlyContinue; sc.exe delete JPUSDStorage | Out-Null; Start-Sleep -Seconds 2 }
-$binPath = '"' + $service + '"'
-sc.exe create JPUSDStorage binPath= $binPath start= auto obj= LocalSystem DisplayName= "JP-USD Storage Service" | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "Windows service registration failed." }
-sc.exe description JPUSDStorage "JP-USD local storage control plane; restricted named pipe." | Out-Null
-Write-Host "Native service and WPF desktop built and service registered. No kernel driver or virtual disk is installed."
-Write-Host ("Launch: " + $desktop)
+param([string]$InstallRoot=(Join-Path $env:ProgramFiles 'JP-USD'))
+$ErrorActionPreference='Stop'
+$sourceRoot=$PSScriptRoot
+$serviceSource=Join-Path $sourceRoot 'service\JPUSD.Service.exe'
+$desktopSource=Join-Path $sourceRoot 'desktop\JPUSD.Desktop.exe'
+if (-not (Test-Path $serviceSource) -or -not (Test-Path $desktopSource)) {
+    throw 'Publish package is incomplete. Extract the complete JP-USD Windows package before installation.'
+}
+$operatorSid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$serviceName='JPUSDStorage'
+$parent=Split-Path -Parent $InstallRoot
+New-Item -ItemType Directory -Force -Path $parent | Out-Null
+$stage="$InstallRoot.__staging_$([guid]::NewGuid().ToString('N'))"
+$backup="$InstallRoot.__rollback_$([guid]::NewGuid().ToString('N'))"
+$hadInstall=Test-Path $InstallRoot
+$serviceExists=[bool](Get-Service -Name $serviceName -ErrorAction SilentlyContinue)
+try {
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'service'),(Join-Path $stage 'desktop') | Out-Null
+    Copy-Item $serviceSource (Join-Path $stage 'service\JPUSD.Service.exe')
+    Copy-Item $desktopSource (Join-Path $stage 'desktop\JPUSD.Desktop.exe')
+    if ($hadInstall) {
+        $svc=Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service -Name $serviceName -Force; $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }
+        Move-Item -LiteralPath $InstallRoot -Destination $backup
+    }
+    Move-Item -LiteralPath $stage -Destination $InstallRoot
+    $serviceExe=Join-Path $InstallRoot 'service\JPUSD.Service.exe'
+    $binPath='"'+$serviceExe+'"'
+    if ($serviceExists) {
+        & sc.exe config $serviceName binPath= $binPath start= auto obj= LocalSystem
+    } else {
+        & sc.exe create $serviceName binPath= $binPath start= auto obj= LocalSystem DisplayName= 'JP-USD Storage Service'
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Windows service registration/configuration failed.' }
+    & sc.exe description $serviceName 'JP-USD local storage control plane; operator SID restricted named pipe.'
+    if ($LASTEXITCODE -ne 0) { throw 'Windows service description update failed.' }
+    New-Item -Path 'HKLM:\SOFTWARE\JPUSD' -Force | Out-Null
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -Value $operatorSid -PropertyType String -Force | Out-Null
+    Start-Service -Name $serviceName
+    if ($backup -and (Test-Path $backup)) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    Write-Host "JP-USD installed. Signed-in operator SID $operatorSid is authorized for the service control pipe."
+    Write-Host "Desktop: $(Join-Path $InstallRoot 'desktop\JPUSD.Desktop.exe')"
+    Write-Host 'The current service exposes identity, status and read-only inventory only; no virtual disk driver is installed.'
+}
+catch {
+    try {
+        if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $InstallRoot) { Remove-Item -LiteralPath $InstallRoot -Recurse -Force }
+        if ($hadInstall -and (Test-Path $backup)) { Move-Item -LiteralPath $backup -Destination $InstallRoot }
+        if ($serviceExists -and (Test-Path (Join-Path $InstallRoot 'service\JPUSD.Service.exe'))) {
+            & sc.exe config $serviceName binPath= ('"'+(Join-Path $InstallRoot 'service\JPUSD.Service.exe')+'"') start= auto obj= LocalSystem | Out-Null
+            Start-Service -Name $serviceName -ErrorAction SilentlyContinue
+        } elseif (-not $serviceExists) { & sc.exe delete $serviceName | Out-Null }
+    } catch { Write-Warning "Rollback encountered an additional issue: $_" }
+    throw
+}
+finally {
+    if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+}

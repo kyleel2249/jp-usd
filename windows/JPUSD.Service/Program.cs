@@ -4,6 +4,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Win32;
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "JP-USD Storage Service");
@@ -12,58 +13,130 @@ await builder.Build().RunAsync();
 
 sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
 {
-    const string PipeName = "JPUSD.Control.v1";
+    private const string PipeName = "JPUSD.Control.v1";
+    private const string RegistryPath = @"SOFTWARE\JPUSD";
+
     protected override async Task ExecuteAsync(CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
-            using var pipe = NamedPipeServerStreamAcl.Create(PipeName, PipeDirection.InOut, 8,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.WriteThrough,
-                4096, 4096, CreatePipeSecurity());
-            await pipe.WaitForConnectionAsync(token);
-            try { await HandleClient(pipe, token); }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-            { logger.LogWarning("Rejected local request: {Reason}", ex.Message); }
+            try
+            {
+                using var pipe = NamedPipeServerStreamAcl.Create(
+                    PipeName, PipeDirection.InOut, 8, PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.WriteThrough,
+                    4096, 4096, CreatePipeSecurity());
+                await pipe.WaitForConnectionAsync(token);
+                try { await HandleClient(pipe, token); }
+                catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+                { logger.LogWarning("Rejected local request: {Reason}", ex.Message); }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+            catch (Exception ex) { logger.LogError(ex, "Named-pipe listener failure; retrying."); await Task.Delay(1000, token); }
         }
     }
-    static PipeSecurity CreatePipeSecurity()
+
+    private static string? ReadOperatorSid()
     {
-        var s = new PipeSecurity(); s.SetAccessRuleProtection(true, false);
-        s.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
-        s.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
-        return s;
+        using var key = Registry.LocalMachine.OpenSubKey(RegistryPath, writable: false);
+        return key?.GetValue("OperatorSid") as string;
     }
-    static async Task HandleClient(Stream pipe, CancellationToken token)
+
+    private static PipeSecurity CreatePipeSecurity()
     {
-        using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, true);
-        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true) { AutoFlush = true };
+        var security = new PipeSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
+        var operatorSid = ReadOperatorSid();
+        if (!string.IsNullOrWhiteSpace(operatorSid))
+            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(operatorSid),
+                PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        return security;
+    }
+
+    private static WindowsIdentity GetClientIdentity(PipeStream pipe)
+    {
+        WindowsIdentity? identity = null;
+        pipe.RunAsClient(() => identity = WindowsIdentity.GetCurrent());
+        return identity ?? throw new UnauthorizedAccessException("Client identity could not be established.");
+    }
+
+    private static bool IsAuthorized(WindowsIdentity identity)
+    {
+        var sid = identity.User?.Value;
+        if (string.IsNullOrWhiteSpace(sid)) return false;
+        var configuredSid = ReadOperatorSid();
+        var isAdministrator = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        return isAdministrator || (!string.IsNullOrWhiteSpace(configuredSid) &&
+            string.Equals(sid, configuredSid, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task HandleClient(PipeStream pipe, CancellationToken token)
+    {
+        using var identity = GetClientIdentity(pipe);
+        if (!IsAuthorized(identity))
+            throw new UnauthorizedAccessException("The signed-in operator identity is not authorized for JP-USD.");
+
+        using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
+        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
         var line = await reader.ReadLineAsync(token);
         if (line is null || line.Length > 8192) throw new IOException("Empty or oversized request.");
-        using var doc = JsonDocument.Parse(line);
-        var command = doc.RootElement.GetProperty("command").GetString();
-        object response = command switch
+        using var document = JsonDocument.Parse(line);
+        if (!document.RootElement.TryGetProperty("command", out var commandElement) ||
+            commandElement.ValueKind != JsonValueKind.String)
+            throw new JsonException("A string command is required.");
+
+        var command = commandElement.GetString();
+        var sid = identity.User?.Value ?? "unknown";
+        var principal = new WindowsPrincipal(identity);
+        var response = command switch
         {
-            "status" => new { ok = true, service = "JP-USD Storage Service", version = "0.1.0", driver = "not-installed", virtualDisk = false },
+            "whoami" => new {
+                ok = true, user = identity.Name, sid,
+                isElevatedAdministrator = principal.IsInRole(WindowsBuiltInRole.Administrator),
+                access = "authorized-operator",
+                capabilities = new[] { "status", "inventory", "identity" },
+                note = "Privileged storage mutations remain disabled until the production storage backend is validated."
+            },
+            "status" => new {
+                ok = true, service = "JP-USD Storage Service", version = "0.2.0",
+                driver = "not-installed", virtualDisk = false,
+                authenticatedOperatorSid = sid
+            },
             "inventory" => await ReadInventory(token),
             _ => new { ok = false, error = "Unsupported command. Arbitrary command execution is disabled." }
         };
+        logger.LogInformation("Control request {Command} from operator SID {Sid}", command, sid);
         await writer.WriteLineAsync(JsonSerializer.Serialize(response));
     }
-    static async Task<object> ReadInventory(CancellationToken token)
+
+    private static async Task<object> ReadInventory(CancellationToken token)
     {
-        var p = new System.Diagnostics.ProcessStartInfo("powershell.exe") {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        var processInfo = new System.Diagnostics.ProcessStartInfo(powershell) {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
         };
-        p.ArgumentList.Add("-NoLogo"); p.ArgumentList.Add("-NoProfile"); p.ArgumentList.Add("-NonInteractive");
-        p.ArgumentList.Add("-Command");
-        p.ArgumentList.Add("Get-Disk | Select-Object Number,FriendlyName,SerialNumber,UniqueId,BusType,OperationalStatus,HealthStatus,PartitionStyle,Size,IsBoot,IsSystem | ConvertTo-Json -Depth 3 -Compress");
-        using var process = System.Diagnostics.Process.Start(p) ?? throw new IOException("Could not start Get-Disk.");
-        var stdout = process.StandardOutput.ReadToEndAsync(token); var stderr = process.StandardError.ReadToEndAsync(token);
+        processInfo.ArgumentList.Add("-NoLogo");
+        processInfo.ArgumentList.Add("-NoProfile");
+        processInfo.ArgumentList.Add("-NonInteractive");
+        processInfo.ArgumentList.Add("-Command");
+        processInfo.ArgumentList.Add("Get-Disk | Select-Object Number,FriendlyName,SerialNumber,UniqueId,BusType,OperationalStatus,HealthStatus,PartitionStyle,Size,IsBoot,IsSystem | ConvertTo-Json -Depth 3 -Compress");
+        using var process = System.Diagnostics.Process.Start(processInfo)
+            ?? throw new IOException("Could not start the fixed disk inventory command.");
+        var stdout = process.StandardOutput.ReadToEndAsync(token);
+        var stderr = process.StandardError.ReadToEndAsync(token);
         await process.WaitForExitAsync(token);
-        var output = await stdout; var error = await stderr;
+        var output = await stdout;
+        var error = await stderr;
         if (process.ExitCode != 0) throw new IOException("Get-Disk failed: " + error);
+        if (output.Length > 2_000_000) throw new IOException("Disk inventory response exceeded the configured limit.");
         using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "[]" : output);
         return new { ok = true, source = "Get-Disk", disks = json.RootElement.Clone() };
     }

@@ -1,0 +1,58 @@
+name: Windows executable package
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-exe.yml'
+      - 'docs/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Validate solution and WDK metadata
+        shell: powershell
+        run: |
+          [xml]$project = Get-Content windows/JPUSD.Driver/JPUSD.Driver.vcxproj -Raw
+          $ns = New-Object System.Xml.XmlNamespaceManager($project.NameTable)
+          $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
+          if (-not $project.SelectSingleNode('//m:DriverType[text()="WDM"]',$ns)) { throw 'WDK project must declare WDM driver type.' }
+          if (-not (Test-Path windows/JPUSD.Driver/JPUSD.Driver.c)) { throw 'WDK foundation source is missing.' }
+          dotnet build windows/JPUSD.sln -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Windows solution build failed.' }
+      - name: Publish self-contained Windows service executable
+        shell: powershell
+        run: |
+          dotnet publish windows/JPUSD.Service/JPUSD.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/package/service
+          if ($LASTEXITCODE -ne 0) { throw 'Service publish failed.' }
+      - name: Publish self-contained WPF desktop executable
+        shell: powershell
+        run: |
+          dotnet publish windows/JPUSD.Desktop/JPUSD.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/package/desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed.' }
+      - name: Assemble installable application package
+        shell: powershell
+        run: |
+          Copy-Item windows/Install-JPUSD.ps1 artifacts/package/Install-JPUSD.ps1
+          Copy-Item README.md artifacts/package/README.md
+          if (-not (Test-Path artifacts/package/service/JPUSD.Service.exe)) { throw 'Published service EXE missing.' }
+          if (-not (Test-Path artifacts/package/desktop/JPUSD.Desktop.exe)) { throw 'Published desktop EXE missing.' }
+          Compress-Archive -Path artifacts/package/* -DestinationPath artifacts/JP-USD-Windows-x64.zip -Force
+      - name: Upload Windows executables and installer package
+        uses: actions/upload-artifact@v4
+        with:
+          name: JP-USD-Windows-x64-${{ github.sha }}
+          path: |
+            artifacts/JP-USD-Windows-x64.zip
+            artifacts/package/service/JPUSD.Service.exe
+            artifacts/package/desktop/JPUSD.Desktop.exe
+          if-no-files-found: error
+          retention-days: 30

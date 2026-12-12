@@ -5,7 +5,8 @@ $ErrorActionPreference='Stop'
 $sourceRoot=$PSScriptRoot
 $serviceSource=Join-Path $sourceRoot 'service\JPUSD.Service.exe'
 $desktopSource=Join-Path $sourceRoot 'desktop\JPUSD.Desktop.exe'
-if (-not (Test-Path $serviceSource) -or -not (Test-Path $desktopSource)) { throw 'Publish package is incomplete. Extract the complete JP-USD Windows package before installation.' }
+$poolSource=Join-Path $sourceRoot 'pool\JPUSD.PoolService.exe'
+if (-not (Test-Path $serviceSource) -or -not (Test-Path $desktopSource) -or -not (Test-Path $poolSource)) { throw 'Publish package is incomplete. Extract the complete JP-USD Windows package before installation.' }
 $operatorSid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $serviceName='JPUSDStorage'
 $parent=Split-Path -Parent $InstallRoot
@@ -18,9 +19,10 @@ $newInstallActivated=$false
 $serviceExists=[bool](Get-Service -Name $serviceName -ErrorAction SilentlyContinue)
 $oldOperatorSid=(Get-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -ErrorAction SilentlyContinue).OperatorSid
 try {
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'service'),(Join-Path $stage 'desktop') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'service'),(Join-Path $stage 'desktop'),(Join-Path $stage 'pool') | Out-Null
     Copy-Item $serviceSource (Join-Path $stage 'service\JPUSD.Service.exe')
     Copy-Item $desktopSource (Join-Path $stage 'desktop\JPUSD.Desktop.exe')
+    Copy-Item $poolSource (Join-Path $stage 'pool\JPUSD.PoolService.exe')
     if ($hadInstall) {
         $svc=Get-Service -Name $serviceName -ErrorAction SilentlyContinue
         if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service -Name $serviceName -Force; $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }
@@ -42,7 +44,7 @@ try {
     if (Test-Path $backup) { Move-Item -LiteralPath $backup -Destination $rollbackRoot }
     Write-Host "JP-USD installed. Signed-in operator SID $operatorSid is authorized for the service control pipe."
     Write-Host "Desktop: $(Join-Path $InstallRoot 'desktop\JPUSD.Desktop.exe')"
-    Write-Host 'Current service capabilities: identity, status and read-only inventory. No virtual disk driver is installed.'
+    Write-Host 'The desktop can launch the bundled authenticated file-pool console. Native disk inventory remains read-only; no virtual disk driver is installed.'
 }
 catch {
     try {
@@ -60,6 +62,4 @@ catch {
     } catch { Write-Warning "Rollback encountered an additional issue: $_" }
     throw
 }
-finally {
-    if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
-}
+finally { if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue } }

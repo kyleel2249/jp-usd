@@ -2,22 +2,22 @@ name: Windows executable package
 on:
   push:
     branches: [main]
-    paths:
-      - 'windows/**'
-      - '.github/workflows/windows-exe.yml'
-      - 'docs/**'
+    paths: ['windows/**','jpstorage/**','ui/**','.github/workflows/windows-exe.yml','docs/**']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build-and-package:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Validate solution and WDK metadata
         shell: powershell
         run: |
@@ -40,14 +40,22 @@ jobs:
         run: |
           dotnet publish windows/JPUSD.Desktop/JPUSD.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/package/desktop
           if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed.' }
+      - name: Build bundled Python file-pool service executable
+        shell: powershell
+        run: |
+          python -m pip install --upgrade pyinstaller
+          python -m PyInstaller --clean --noconfirm --onefile --name JPUSD.PoolService --paths . --add-data "ui/index.html;ui" windows/PoolServiceLauncher.py
+          if ($LASTEXITCODE -ne 0) { throw 'File-pool service packaging failed.' }
+          if (-not (Test-Path dist/JPUSD.PoolService.exe)) { throw 'File-pool service EXE missing.' }
       - name: Assemble installable application package
         shell: powershell
         run: |
+          New-Item -ItemType Directory -Force -Path artifacts/package/pool | Out-Null
+          Copy-Item dist/JPUSD.PoolService.exe artifacts/package/pool/JPUSD.PoolService.exe
           Copy-Item windows/Install-JPUSD.ps1 artifacts/package/Install-JPUSD.ps1
           Copy-Item windows/Rollback-JPUSD.ps1 artifacts/package/Rollback-JPUSD.ps1
           Copy-Item README.md artifacts/package/README.md
-          if (-not (Test-Path artifacts/package/service/JPUSD.Service.exe)) { throw 'Published service EXE missing.' }
-          if (-not (Test-Path artifacts/package/desktop/JPUSD.Desktop.exe)) { throw 'Published desktop EXE missing.' }
+          foreach($file in @('artifacts/package/service/JPUSD.Service.exe','artifacts/package/desktop/JPUSD.Desktop.exe','artifacts/package/pool/JPUSD.PoolService.exe')) { if (-not (Test-Path $file)) { throw "Published EXE missing: $file" } }
           Compress-Archive -Path artifacts/package/* -DestinationPath artifacts/JP-USD-Windows-x64.zip -Force
       - name: Upload Windows executables and installer package
         uses: actions/upload-artifact@v4
@@ -57,5 +65,6 @@ jobs:
             artifacts/JP-USD-Windows-x64.zip
             artifacts/package/service/JPUSD.Service.exe
             artifacts/package/desktop/JPUSD.Desktop.exe
+            artifacts/package/pool/JPUSD.PoolService.exe
           if-no-files-found: error
           retention-days: 30

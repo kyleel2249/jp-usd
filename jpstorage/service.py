@@ -3,6 +3,7 @@ import argparse
 import hmac
 import json
 import secrets
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -32,7 +33,7 @@ def load_or_create_token(path: Path) -> str:
     except OSError:
         pass
     print(f"Created local API control token at: {path}")
-    print("Copy the token into the JP-USD Storage Console. Protect the token file.")
+    print("Protect this token file; the desktop console reads it for the signed-in user.")
     return token
 
 
@@ -99,9 +100,27 @@ def make_handler(engine: StorageEngine, control_token: str):
             self.end_headers()
 
         def do_GET(self):
+            route = urlparse(self.path).path
+            if route in ("/", "/index.html"):
+                candidates = []
+                bundle_root = getattr(sys, "_MEIPASS", None)
+                if bundle_root:
+                    candidates.append(Path(bundle_root) / "ui" / "index.html")
+                candidates.append(Path(__file__).resolve().parents[1] / "ui" / "index.html")
+                ui_file = next((item for item in candidates if item.is_file()), None)
+                if ui_file is None:
+                    return self.send_json(404, {"error": "console UI is not packaged"})
+                content = ui_file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if not self.authorized():
                 return
-            route = urlparse(self.path).path
             try:
                 if route == "/api/status":
                     return self.send_json(200, engine.status())
@@ -112,8 +131,7 @@ def make_handler(engine: StorageEngine, control_token: str):
                 if route == "/api/audit":
                     return self.send_json(200, engine.audit_status())
                 if route.startswith("/api/verify/"):
-                    object_id = route.rsplit("/", 1)[-1]
-                    return self.send_json(200, engine.verify(object_id))
+                    return self.send_json(200, engine.verify(route.rsplit("/", 1)[-1]))
                 return self.send_json(404, {"error": "not found"})
             except KeyError:
                 return self.send_json(404, {"error": "object not found"})

@@ -25,4 +25,12 @@ el('addMember').addEventListener('click',async()=>{try{const r=await request('/a
 el('putObject').addEventListener('click',async()=>{try{const r=await request('/api/objects',{method:'POST',body:JSON.stringify({name:el('objectName').value.trim(),source:el('sourcePath').value.trim(),replicas:Number(el('replicas').value)})});el('notice').textContent='Committed object '+r.id;await refresh()}catch(e){el('notice').textContent=e.message;el('notice').className='error'}});
 el('recover').addEventListener('click',async()=>{try{const r=await request('/api/recover',{method:'POST',body:JSON.stringify({})});el('notice').textContent='Recovery reconciled '+r.reconciled+' object(s)';await refresh()}catch(e){el('notice').textContent=e.message;el('notice').className='error'}});
 el('audit').addEventListener('click',async()=>{try{const a=await request('/api/audit');el('auditState').textContent='Audit chain '+(a.valid?'valid':'INVALID')+' · '+a.entries+' entries'}catch(e){el('auditState').textContent=e.message}});
+const bootstrap = new URLSearchParams(location.hash.slice(1));
+const suppliedToken = bootstrap.get('token');
+if (suppliedToken) {
+  controlToken = suppliedToken;
+  el('token').value = suppliedToken;
+  history.replaceState(null, document.title, location.pathname + location.search);
+  refresh();
+}
 </script></body></html>

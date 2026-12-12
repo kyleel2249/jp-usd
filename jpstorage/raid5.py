@@ -5,7 +5,7 @@ It provides rotating parity, stripe write-ahead journaling and single-member
 reconstruction for deterministic testing before a kernel implementation.
 """
 from __future__ import annotations
-import json, os, tempfile, threading
+import hashlib, hmac, json, os, tempfile, threading
 from pathlib import Path
 
 class RaidError(RuntimeError): pass
@@ -43,28 +43,78 @@ class Raid5Array:
         for b in blocks:
             for i,v in enumerate(b): out[i]^=v
         return bytes(out)
+    @staticmethod
+    def _canonical_json(record):
+        return json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+    def _sync_directory(self, directory):
+        # POSIX directory-entry durability is explicitly synchronized. Python
+        # does not expose a portable Windows directory FlushFileBuffers API;
+        # Windows deployments must treat this engine as a test backend until
+        # the native block service supplies and validates that durability gate.
+        if os.name != "nt":
+            fd=os.open(directory,os.O_RDONLY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+    def _validate_record(self, rec):
+        if not isinstance(rec,dict) or rec.get("version") not in (1,2):
+            raise RaidError("unsupported RAID journal version")
+        stripe=rec.get("stripe")
+        writes=rec.get("writes")
+        if isinstance(stripe,bool) or not isinstance(stripe,int) or stripe<0:
+            raise RaidError("invalid RAID journal stripe")
+        if not isinstance(writes,list) or len(writes)!=len(self.members):
+            raise RaidError("invalid or incomplete RAID journal")
+        seen=set()
+        for item in writes:
+            if not isinstance(item,dict):
+                raise RaidError("invalid RAID journal write entry")
+            member=item.get("member")
+            encoded=item.get("data")
+            if isinstance(member,bool) or not isinstance(member,int) or not 0<=member<len(self.members) or member in seen:
+                raise RaidError("invalid or duplicate RAID journal member")
+            if not isinstance(encoded,str):
+                raise RaidError("invalid RAID journal block data")
+            try: block=bytes.fromhex(encoded)
+            except ValueError as exc: raise RaidError("invalid RAID journal block encoding") from exc
+            if len(block)!=self.block_size:
+                raise RaidError("RAID journal block has an invalid length")
+            seen.add(member)
+        if seen!=set(range(len(self.members))):
+            raise RaidError("RAID journal does not cover every member")
     def _journal_write(self, record):
+        payload=dict(record)
+        payload["version"]=2
+        payload.pop("checksum",None)
+        payload["checksum"]=hashlib.sha256(self._canonical_json(payload)).hexdigest()
+        self._validate_record(payload)
         self.journal.parent.mkdir(parents=True,exist_ok=True)
         fd,tmp=tempfile.mkstemp(prefix=".raid5-wal-",dir=self.journal.parent)
         try:
-            with os.fdopen(fd,"w",encoding="utf-8") as f:
-                json.dump(record,f,sort_keys=True); f.flush(); os.fsync(f.fileno())
+            with os.fdopen(fd,"wb") as f:
+                f.write(self._canonical_json(payload)); f.flush(); os.fsync(f.fileno())
             os.replace(tmp,self.journal)
-            if os.name != "nt":
-                d=os.open(self.journal.parent,os.O_RDONLY)
-                try: os.fsync(d)
-                finally: os.close(d)
+            self._sync_directory(self.journal.parent)
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
     def _apply_record(self, rec):
+        self._validate_record(rec)
         off=rec["stripe"]*self.block_size
         for item in rec["writes"]: self._write(item["member"],off,bytes.fromhex(item["data"]))
     def recover(self):
         with self.lock:
             if not self.journal.exists(): return {"replayed":False}
-            rec=json.loads(self.journal.read_text(encoding="utf-8"))
-            if rec.get("version")!=1 or len(rec.get("writes",[]))!=len(self.members): raise RaidError("invalid or incomplete RAID journal")
-            self._apply_record(rec); self.journal.unlink(missing_ok=True)
+            try: rec=json.loads(self.journal.read_text(encoding="utf-8"))
+            except (OSError,ValueError) as exc: raise RaidError("RAID journal is unreadable") from exc
+            self._validate_record(rec)
+            if rec["version"]==2:
+                checksum=rec.get("checksum")
+                unsigned=dict(rec); unsigned.pop("checksum",None)
+                expected=hashlib.sha256(self._canonical_json(unsigned)).hexdigest()
+                if not isinstance(checksum,str) or not hmac.compare_digest(checksum,expected):
+                    raise RaidError("RAID journal checksum mismatch")
+            self._apply_record(rec)
+            self.journal.unlink(missing_ok=True)
+            self._sync_directory(self.journal.parent)
             return {"replayed":True,"stripe":rec["stripe"]}
     def write_block(self, logical_block, data):
         if logical_block<0 or len(data)>self.block_size: raise ValueError("invalid logical block or payload")
@@ -75,8 +125,12 @@ class Raid5Array:
             blocks=[self._read(i,off) for i in ids]; blocks[slot]=payload
             parity=self._xor(blocks); writes=[{"member":m,"data":b.hex()} for m,b in zip(ids,blocks)]
             writes.append({"member":self._parity_index(stripe),"data":parity.hex()})
-            rec={"version":1,"stripe":stripe,"writes":writes}
-            self._journal_write(rec); self._apply_record(rec); self.journal.unlink(missing_ok=True)
+            rec={"version":2,"stripe":stripe,"writes":writes}
+            self._journal_write(rec)
+            durable=json.loads(self.journal.read_text(encoding="utf-8"))
+            self._apply_record(durable)
+            self.journal.unlink(missing_ok=True)
+            self._sync_directory(self.journal.parent)
     def read_block(self, logical_block):
         if logical_block<0: raise ValueError("logical_block must be non-negative")
         stripe,slot=divmod(logical_block,self.data_members)

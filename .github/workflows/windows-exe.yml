@@ -33,7 +33,7 @@ jobs:
           $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
           if (-not $project.SelectSingleNode('//m:DriverType[text()="WDM"]',$ns)) { throw 'WDK project must declare WDM driver type.' }
           if (-not (Test-Path windows/JPUSD.Driver/JPUSD.Driver.c)) { throw 'WDK foundation source is missing.' }
-          foreach ($scriptPath in @('windows/Configure-StorportLab.ps1','windows/StorageSpacesBackend.ps1','windows/PhysicalExtentProvider.ps1')) {
+          foreach ($scriptPath in @('windows/Configure-StorportLab.ps1','windows/StorageSpacesBackend.ps1','windows/PhysicalExtentProvider.ps1','windows/LocalDrive.ps1','windows/DriveManager.ps1','windows/CapacityManager.ps1','windows/RepairManager.ps1')) {
             $tokens = $null
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath), [ref]$tokens, [ref]$parseErrors) | Out-Null
@@ -78,6 +78,10 @@ jobs:
           Copy-Item windows/StorageSpacesBackend.ps1 artifacts/package/StorageSpacesBackend.ps1
           Copy-Item windows/PhysicalExtentProvider.ps1 artifacts/package/PhysicalExtentProvider.ps1
           Copy-Item README.md artifacts/package/README.md
+          New-Item -ItemType Directory -Force -Path artifacts/package/tools | Out-Null
+          foreach ($tool in @('LocalDrive','DriveManager','CapacityManager','RepairManager','Get-StorageInventory')) {
+            Copy-Item "windows/$tool.ps1" "artifacts/package/tools/$tool.ps1"
+          }
           @(
             "Commit: ${{ github.sha }}"
             "Ref: ${{ github.ref }}"

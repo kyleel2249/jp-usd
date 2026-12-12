@@ -13,6 +13,7 @@ jp-usd-service = "jpstorage.console:main"
 jp-usd-maintenance = "jpstorage.maintenance:main"
 jp-usd-blockpool = "jpstorage.blockpool_cli:main"
 jp-usd-array = "jpstorage.array_cli:main"
+jp-usd-capacity = "jpstorage.capacity_test:main"
 
 [tool.setuptools.packages.find]
 include = ["jpstorage*"]

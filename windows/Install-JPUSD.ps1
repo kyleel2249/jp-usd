@@ -23,6 +23,8 @@ try {
     Copy-Item $serviceSource (Join-Path $stage 'service\JPUSD.Service.exe')
     Copy-Item $desktopSource (Join-Path $stage 'desktop\JPUSD.Desktop.exe')
     Copy-Item $poolSource (Join-Path $stage 'pool\JPUSD.PoolService.exe')
+    $toolsSource=Join-Path $sourceRoot 'tools'
+    if (Test-Path $toolsSource) { Copy-Item -LiteralPath $toolsSource -Destination (Join-Path $stage 'tools') -Recurse }
     if ($hadInstall) {
         $svc=Get-Service -Name $serviceName -ErrorAction SilentlyContinue
         if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service -Name $serviceName -Force; $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }

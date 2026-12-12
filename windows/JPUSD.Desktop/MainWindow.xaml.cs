@@ -28,9 +28,11 @@ public partial class MainWindow : Window
         {
             using var doc = await SendAsync("inventory");
             var root = doc.RootElement.GetProperty("disks");
-            var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().Select(ToRow).ToList() : new[] { ToRow(root) };
+            IEnumerable<Dictionary<string, string?>> items = root.ValueKind == JsonValueKind.Array
+                ? root.EnumerateArray().Select(ToRow).ToList()
+                : new[] { ToRow(root) };
             DiskGrid.ItemsSource = items;
-            Footer.Text = "Discovered " + items.Count + " disk(s). Inventory only; no destructive or write operation is available.";
+            Footer.Text = "Discovered " + items.Count() + " disk(s). Inventory only; no destructive or write operation is available.";
         }
         catch (Exception ex) { Footer.Text = "Inventory failed: " + ex.Message; }
     }

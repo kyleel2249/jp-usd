@@ -6,7 +6,8 @@ A production release is blocked until every gate has objective, independently re
 - [x] Pinned Visual Studio 2026, Windows SDK and WDK NuGet package versions restored and verified by successful hosted CI build.
 - [x] WDM foundation builds x64 with warnings-as-errors in GitHub Actions (toolchain gate only; not a storage driver).
 - [x] Storport callback scaffold builds x64 with warnings-as-errors and passes WDK Universal ApiValidator in GitHub Actions (compile/API-layering gate only; it still returns NO_DEVICE for all SRBs).
-- [x] Bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback and versioned wire-layout host tests compile and pass WDK Universal ApiValidator; no service-side device discovery/client or bulk I/O transport exists yet.
+- [x] Bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback and versioned wire-layout host tests compile and pass WDK Universal ApiValidator.
+- [ ] Optional v2 service worker and WAL-backed file target compile and pass Windows integration tests; source has been added, but the first build exposed an invalid C# regex escape and the corrected build is pending.
 - [x] Storport VMiniport selected; a separate WDK project registers the documented virtual-adapter callbacks and fails requests closed while no backend is attached.
 - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
 - [x] Userspace file-backed extent reference engine persists virtual-LBA mappings and tests cross-member READ/WRITE/FLUSH and 4K alignment; this is not physical-disk or Storport integration.

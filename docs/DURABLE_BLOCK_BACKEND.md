@@ -11,7 +11,9 @@ It refuses to truncate or resize an existing backing file.
 This is a userspace backend and deterministic test oracle. It is integrated
 with `jpstorage.blockpool.ExtentBlockPool` for regular-file member extents. It is
 NOT a Storport SRB transport, raw physical-disk implementation or production
-virtual disk. It does not implement asynchronous kernel request ownership, cancellation,
+virtual disk. Multi-extent writes are durable per member segment but are not
+atomic across members; a mid-request failure can leave earlier segments written.
+It does not implement asynchronous kernel request ownership, cancellation,
 timeout races, PnP/power transitions, physical free-space discovery or Windows
 directory-entry durability.
 

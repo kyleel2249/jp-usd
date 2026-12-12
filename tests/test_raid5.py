@@ -26,6 +26,36 @@ class Raid5Tests(unittest.TestCase):
             a._journal_write(rec)
             self.assertTrue(a.recover()["replayed"])
             self.assertFalse(a.journal.exists())
+    def test_wal_checksum_detects_tampering_before_replay(self):
+        import json
+        from jpstorage.raid5 import RaidError
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); members=[root/f"m{i}" for i in range(3)]
+            a=Raid5Array(members,512)
+            data=b"z"*512
+            rec={"version":2,"stripe":0,"writes":[{"member":i,"data":data.hex()} for i in range(3)]}
+            a._journal_write(rec)
+            payload=json.loads(a.journal.read_text(encoding="utf-8"))
+            payload["writes"][0]["data"]=bytes(512).hex()
+            a.journal.write_text(json.dumps(payload),encoding="utf-8")
+            with self.assertRaisesRegex(RaidError,"checksum mismatch"):
+                a.recover()
+            self.assertEqual([p.stat().st_size for p in members],[0,0,0])
+    def test_wal_rejects_duplicate_or_missing_member_entries(self):
+        from jpstorage.raid5 import RaidError
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); members=[root/f"m{i}" for i in range(3)]
+            a=Raid5Array(members,512)
+            block=(b"x"*512).hex()
+            rec={"version":1,"stripe":0,"writes":[
+                {"member":0,"data":block},
+                {"member":0,"data":block},
+                {"member":2,"data":block},
+            ]}
+            a.journal.write_text(__import__("json").dumps(rec),encoding="utf-8")
+            with self.assertRaisesRegex(RaidError,"duplicate"):
+                a.recover()
+            self.assertTrue(a.journal.exists())
     def test_requires_three_members(self):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(ValueError): Raid5Array([Path(td)/"a",Path(td)/"b"])

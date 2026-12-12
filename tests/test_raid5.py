@@ -26,6 +26,29 @@ class Raid5Tests(unittest.TestCase):
             a._journal_write(rec)
             self.assertTrue(a.recover()["replayed"])
             self.assertFalse(a.journal.exists())
+    def test_crash_after_each_member_write_replays_complete_stripe(self):
+        from jpstorage.raid5 import RaidError
+        payload=b"crash-consistency"
+        padded=payload+bytes(512-len(payload))
+        for fail_after in (1,2,3):
+            with self.subTest(fail_after=fail_after), tempfile.TemporaryDirectory() as td:
+                root=Path(td); members=[root/f"m{i}" for i in range(3)]
+                array=Raid5Array(members,512)
+                original_write=array._write
+                writes=0
+                def fail_after_write(member,offset,block):
+                    nonlocal writes
+                    original_write(member,offset,block)
+                    writes+=1
+                    if writes==fail_after:
+                        raise OSError("simulated abrupt process termination")
+                array._write=fail_after_write
+                with self.assertRaisesRegex(OSError,"simulated abrupt process termination"):
+                    array.write_block(0,payload)
+                self.assertTrue(array.journal.exists())
+                recovered=Raid5Array(members,512)
+                self.assertEqual(recovered.read_block(0),padded)
+                self.assertFalse(recovered.journal.exists())
     def test_wal_checksum_detects_tampering_before_replay(self):
         import json
         from jpstorage.raid5 import RaidError

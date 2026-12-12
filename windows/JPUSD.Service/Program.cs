@@ -1,4 +1,6 @@
 using System.IO.Pipes;
+using System.ComponentModel;
+using JPUSD.Service;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -28,7 +30,7 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
                     4096, 4096, CreatePipeSecurity());
                 await pipe.WaitForConnectionAsync(token);
                 try { await HandleClient(pipe, token); }
-                catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+                catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or Win32Exception)
                 { logger.LogWarning("Rejected local request: {Reason}", ex.Message); }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
@@ -100,7 +102,7 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
                 ok = true, user = identity.Name, sid,
                 isElevatedAdministrator = principal.IsInRole(WindowsBuiltInRole.Administrator),
                 access = "authorized-operator",
-                capabilities = new[] { "status", "inventory", "identity" },
+                capabilities = new[] { "status", "inventory", "identity", "storport-status" },
                 note = "Privileged storage mutations remain disabled until the production storage backend is validated."
             },
             "status" => new {
@@ -109,10 +111,24 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
                 authenticatedOperatorSid = sid
             },
             "inventory" => await ReadInventory(token),
+            "storport-status" => ReadStorportStatus(document.RootElement),
             _ => new { ok = false, error = "Unsupported command. Arbitrary command execution is disabled." }
         };
         logger.LogInformation("Control request {Command} from operator SID {Sid}", command, sid);
         await writer.WriteLineAsync(JsonSerializer.Serialize(response));
+    }
+
+    private static object ReadStorportStatus(JsonElement root)
+    {
+        if (!root.TryGetProperty("devicePath", out var pathElement) ||
+            pathElement.ValueKind != JsonValueKind.String)
+            throw new JsonException("storport-status requires a devicePath such as \\\\.\\Scsi0:.");
+
+        var devicePath = pathElement.GetString();
+        if (string.IsNullOrWhiteSpace(devicePath) || devicePath.Length > 64)
+            throw new JsonException("The Storport devicePath is empty or too long.");
+
+        return StorportControlClient.QueryStatus(devicePath);
     }
 
     private static async Task<object> ReadInventory(CancellationToken token)

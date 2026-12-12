@@ -20,6 +20,14 @@ foreach($required in @('StorPortInitialize','STOR_FEATURE_VIRTUAL_MINIPORT','HwS
 $miniportProjectSource=Get-Content -LiteralPath $storportProject -Raw
 if($miniportProjectSource -notmatch '<DriverType>Miniport</DriverType>'){throw 'Storport project must use the WDK Miniport driver type.'}
 if($miniportProjectSource -notmatch 'storport\.lib'){throw 'Storport project must link storport.lib.'}
+$labInf=Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.Lab.inf'
+if(-not(Test-Path -LiteralPath $labInf)){throw 'Lab-only Storport INF is missing.'}
+$labInfSource=Get-Content -LiteralPath $labInf -Raw
+foreach($required in @('Class=SCSIAdapter','Root\JPUSDStorportLab','SERVICE_DEMAND_START=3','LAB ONLY','CatalogFile=JPUSD.Storport.Lab.cat')) {
+  if($labInfSource -notmatch [regex]::Escape($required)){throw "Lab INF contract missing: $required"}
+}
+if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf" />'){throw 'Storport lab INF is not included in the driver package project.'}
+if($miniportProjectSource -notmatch '<DriverPackageType>PlugAndPlay</DriverPackageType>'){throw 'Storport lab package must be a PlugAndPlay package.'}
 [pscustomobject]@{
   ComputerName=$env:COMPUTERNAME
   PowerShell=$PSVersionTable.PSVersion.ToString()
@@ -28,4 +36,6 @@ if($miniportProjectSource -notmatch 'storport\.lib'){throw 'Storport project mus
   WdmFoundationProject=$project
   StorportMiniportProject=$storportProject
   DriverSources=@('JPUSD.Driver\JPUSD.Driver.c','JPUSD.Storport\JPUSD.Storport.c')
+  LabOnlyInf=$labInf
+  ProductionInstallEnabled=$false
 }|ConvertTo-Json

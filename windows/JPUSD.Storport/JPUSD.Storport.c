@@ -9,6 +9,10 @@ C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_REQUEST) == 24);
 C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_RESPONSE) == 40);
 C_ASSERT(sizeof(JPUSD_XFER_HEADER) == 64);
 
+#ifndef JPUSD_ENABLE_LAB_DATA_PLANE
+#define JPUSD_ENABLE_LAB_DATA_PLANE 0
+#endif
+
 /*
  * JP-USD Storport virtual miniport.
  *
@@ -465,6 +469,11 @@ JpusdTransfer(PJPUSD_ADAPTER_EXTENSION Extension, PUCHAR Buffer, ULONG InputLeng
     JpusdAcquireLock(Extension, &lockHandle);
 
     if (header.Operation == JPUSD_XFER_ATTACH) {
+#if !JPUSD_ENABLE_LAB_DATA_PLANE
+        /* No production backend is approved yet. Host tests and WDK compilation
+         * do not authorize OS-visible LUN publication. */
+        header.Status = JPUSD_XFER_STATUS_DISABLED;
+#else
         if (Extension->SessionId != 0) {
             header.Status = JPUSD_XFER_STATUS_ALREADY_ATTACHED;
         } else if ((header.BlockSize != 512 && header.BlockSize != 4096) || header.Lba == 0 ||
@@ -478,6 +487,7 @@ JpusdTransfer(PJPUSD_ADAPTER_EXTENSION Extension, PUCHAR Buffer, ULONG InputLeng
             header.SessionId = Extension->SessionId;
             rescan = TRUE;
         }
+#endif
     } else if (Extension->SessionId == 0 || header.SessionId != Extension->SessionId) {
         header.Status = JPUSD_XFER_STATUS_BAD_SESSION;
     } else {

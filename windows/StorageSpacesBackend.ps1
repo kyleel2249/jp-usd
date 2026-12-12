@@ -1,7 +1,7 @@
 [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Inventory','Plan','Create','Status')][string]$Action,
-    [string]$PoolName,[string]$VirtualDiskName,
+    [Parameter(Mandatory=$true)][ValidateSet('Inventory','Plan','Create','Status','Repair','Jobs')][string]$Action,
+    [string]$PoolName,[string]$VirtualDiskName,[string]$VirtualDiskUniqueId,
     [ValidateSet('Simple','Mirror','Parity')][string]$Resiliency = 'Mirror',
     [ValidateSet('Fixed','Thin')][string]$Provisioning = 'Fixed',
     [string]$Size,[string[]]$PhysicalDiskUniqueIds = @(),
@@ -63,6 +63,21 @@ switch ($Action) {
             RequiresInteractiveShouldProcessConfirmation=$true; InitializeVolume=[bool]$InitializeVolume
             Notes=@('Storage Spaces manages complete physical disks; it does not pool a free partition range while preserving other partitions on that disk.','Windows decides final disk compatibility and CanPool eligibility.','Simple has no redundancy. Mirror and Parity require independent physical failure domains for meaningful protection.','Usable capacity depends on resiliency, metadata, allocation units and Windows Storage Spaces rules.')
         } | ConvertTo-Json -Depth 10
+        break
+    }
+    'Jobs' {
+        Get-StorageJob | Select-Object Name, JobState, PercentComplete, ElapsedTime, IsBackgroundTask | ConvertTo-Json -Depth 6
+        break
+    }
+    'Repair' {
+        if (-not $Execute) { throw 'Repair requires -Execute after reviewing the current Storage Spaces health and job status.' }
+        if (-not $VirtualDiskUniqueId) { throw 'Repair requires the exact VirtualDiskUniqueId.' }
+        $matches = @(Get-VirtualDisk | Where-Object { $_.UniqueId -ceq $VirtualDiskUniqueId })
+        if ($matches.Count -ne 1) { throw 'Virtual disk UniqueId was not found uniquely.' }
+        if ($PSCmdlet.ShouldProcess($VirtualDiskUniqueId, 'Request Windows Storage Spaces virtual-disk repair/rebuild')) {
+            Repair-VirtualDisk -UniqueId $VirtualDiskUniqueId -AsJob -PassThru -ErrorAction Stop | Out-Null
+            Get-StorageJob -VirtualDisk $matches[0] | Select-Object Name, JobState, PercentComplete, ElapsedTime, IsBackgroundTask | ConvertTo-Json -Depth 6
+        }
         break
     }
     'Create' {

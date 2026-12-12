@@ -8,9 +8,10 @@ class Raid5Tests(unittest.TestCase):
             root=Path(td); members=[root/f"m{i}.bin" for i in range(3)]
             a=Raid5Array(members,512)
             payload=b"durable block"
+            padded=payload+bytes(512-len(payload))
             a.write_block(0,payload)
             self.assertEqual(a.read_block(0)[:len(payload)],payload)
-            self.assertEqual(members[2].read_bytes()[:512],payload.ljust(512,b"\\0"))
+            self.assertEqual(members[2].read_bytes()[:512],padded)
             members[0].unlink()
             replacement=root/"replacement.bin"
             result=a.rebuild_member(0,replacement)

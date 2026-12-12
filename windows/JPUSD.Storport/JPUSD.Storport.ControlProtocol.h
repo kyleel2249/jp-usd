@@ -43,6 +43,7 @@ typedef struct _JPUSD_STORPORT_SERVICE_RESPONSE {
 #define JPUSD_XFER_STATUS_BAD_SESSION 3u
 #define JPUSD_XFER_STATUS_ALREADY_ATTACHED 4u
 #define JPUSD_XFER_STATUS_IO_ERROR 5u
+#define JPUSD_XFER_STATUS_DISABLED 6u
 
 typedef struct _JPUSD_XFER_HEADER {
     unsigned int Size;              /* sizeof(JPUSD_XFER_HEADER) */

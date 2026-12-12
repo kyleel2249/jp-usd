@@ -2,9 +2,9 @@ name: Windows WDK driver build
 on:
   push:
     branches: [main]
-    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','tests/storport_request_engine_tests.c','windows/JPUSD.Storport/JPUSD.RequestEngine.c','windows/JPUSD.Storport/JPUSD.RequestEngine.h','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   pull_request:
-    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','tests/storport_request_engine_tests.c','windows/JPUSD.Storport/JPUSD.RequestEngine.c','windows/JPUSD.Storport/JPUSD.RequestEngine.h','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
           $vs = & $vswhere -latest -products '*' -property installationPath
           if (-not $vs) { throw 'Visual Studio installation was not found.' }
           $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $cmd = 'call "' + $devCmd + '" -arch=x64 && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Driver tests\scsi_protocol_tests.c windows\JPUSD.Driver\JPUSD.ScsiProtocol.c /Fe:artifacts\scsi-tests\scsi_protocol_tests.exe && artifacts\scsi-tests\scsi_protocol_tests.exe && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Storport tests\storport_service_protocol_tests.c /Fe:artifacts\scsi-tests\storport_service_protocol_tests.exe && artifacts\scsi-tests\storport_service_protocol_tests.exe'
+          $cmd = 'call "' + $devCmd + '" -arch=x64 && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Driver tests\scsi_protocol_tests.c windows\JPUSD.Driver\JPUSD.ScsiProtocol.c /Fe:artifacts\scsi-tests\scsi_protocol_tests.exe && artifacts\scsi-tests\scsi_protocol_tests.exe && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Storport tests\storport_service_protocol_tests.c /Fe:artifacts\scsi-tests\storport_service_protocol_tests.exe && artifacts\scsi-tests\storport_service_protocol_tests.exe && cl.exe /nologo /W4 /WX /TC /DJPUSD_REQUEST_ENGINE_USER_TEST /I windows\JPUSD.Storport tests\storport_request_engine_tests.c windows\JPUSD.Storport\JPUSD.RequestEngine.c /Fe:artifacts\scsi-tests\storport_request_engine_tests.exe && artifacts\scsi-tests\storport_request_engine_tests.exe'
           cmd.exe /d /s /c $cmd
           if ($LASTEXITCODE -ne 0) { throw 'SCSI CDB or Storport control-protocol compile/regression tests failed.' }
       - name: Verify WDK project and build prerequisites

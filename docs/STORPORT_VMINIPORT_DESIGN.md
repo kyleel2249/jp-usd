@@ -104,3 +104,8 @@ The reverse-callback mechanism is not represented as a proven bulk READ/WRITE tr
 A separate `windows/JPUSD.Storport/JPUSD.Storport.vcxproj` miniport project and `JPUSD.Storport.c` source have been added. The source uses the modern `HW_INITIALIZATION_DATA` path with `STOR_FEATURE_VIRTUAL_MINIPORT`, BTL8 addressing, and role-typed callback declarations. It registers `HwFindAdapter`, `HwInitialize`, `HwStartIo`, `HwAdapterControl`, `HwResetBus`, and `HwFreeAdapterResources`. The adapter configuration sets `VirtualDevice = TRUE`. The StartIo path completes requests as `SRB_STATUS_NO_DEVICE`; no LUN is advertised as usable and no READ/WRITE/flush is claimed. The project is a lab integration scaffold only. It has no INF/CAT and is not included in installation.
 
 The WDK build script now builds and hashes both the WDM foundation and the new Storport project. The new project's first WDK build is the next verification gate.
+
+
+## Control-plane reverse callback
+
+The lab miniport now registers `HwProcessServiceRequest` and `HwCompleteServiceIrp`. It accepts only `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` with a version-1 fixed-size `QUERY_STATUS` structure, validates size/version/reserved/request ID and output length, returns adapter lifecycle state with zero backend capabilities, and completes the IRP through `StorPortCompleteServiceIrp`. Requests are completed synchronously; no IRP is retained. The removal callback therefore has no pending request list to drain. This is a narrow status/control handshake only, not a bulk READ/WRITE transport. A real service client, device-interface discovery/security descriptor, queueing, cancellation, and block data plane remain unimplemented.

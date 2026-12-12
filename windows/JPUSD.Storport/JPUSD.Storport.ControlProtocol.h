@@ -14,7 +14,7 @@ typedef struct _JPUSD_STORPORT_SERVICE_REQUEST {
     unsigned int Version;
     unsigned int Operation;
     unsigned int Reserved;
-    unsigned int long RequestId;
+    unsigned long long RequestId;
 } JPUSD_STORPORT_SERVICE_REQUEST;
 
 typedef struct _JPUSD_STORPORT_SERVICE_RESPONSE {
@@ -24,5 +24,5 @@ typedef struct _JPUSD_STORPORT_SERVICE_RESPONSE {
     unsigned int AdapterState;
     unsigned int Capabilities;
     unsigned int Reserved;
-    unsigned int long Generation;
+    unsigned long long Generation;
 } JPUSD_STORPORT_SERVICE_RESPONSE;

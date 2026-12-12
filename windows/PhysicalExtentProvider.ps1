@@ -96,7 +96,8 @@ function Assert-Eligible($Disk) {
   if ($Disk.PartitionStyle -ne 'GPT') { throw 'Only GPT disks are supported; MBR and RAW disks are refused.' }
   if ($Disk.IsBoot -ne $false -or $Disk.IsSystem -ne $false) { throw 'Boot/system disk or unknown protection state refused.' }
   if ($Disk.IsOffline -ne $false -or $Disk.IsReadOnly -ne $false) { throw 'Offline/read-only disk or unknown state refused.' }
-  if ($Disk.IsClustered -eq $true) { throw 'Clustered disks require a cluster-aware reservation provider.' }
+  $clustered = $Disk.PSObject.Properties['IsClustered']
+  if ($clustered -and $clustered.Value -eq $true) { throw 'Clustered disks require a cluster-aware reservation provider.' }
   if ($Disk.Size -le 0 -or $Disk.LogicalSectorSize -notin @(512,4096)) { throw 'Unsupported disk capacity or logical sector size.' }
   if ($Disk.PhysicalSectorSize -notin @(512,4096) -or $Disk.PhysicalSectorSize -lt $Disk.LogicalSectorSize) { throw 'Unsupported physical sector geometry.' }
 }
@@ -124,8 +125,14 @@ $disk = Get-DiskByIdentity $DiskUniqueId
 Assert-Eligible $disk
 $snapshot = Get-LayoutSnapshot $disk
 if ($Action -eq 'Plan') {
+  if ($LengthBytes -le 0 -or $OffsetBytes % $script:Alignment -ne 0 -or $LengthBytes % $script:Alignment -ne 0) {
+    throw 'Plan requires a positive length and 1 MiB-aligned offset/length.'
+  }
   $gaps = @(Get-FreeGaps $disk $snapshot)
-  $candidates = @($gaps | Where-Object { $_.LengthBytes -ge $LengthBytes })
+  $candidates = @($gaps | Where-Object {
+    $OffsetBytes -ge $_.OffsetBytes -and
+    ($OffsetBytes + $LengthBytes) -le ($_.OffsetBytes + $_.LengthBytes)
+  })
   [pscustomobject]@{
     DiskUniqueId=$DiskUniqueId; DiskNumber=$disk.Number
     LayoutSha256=$snapshot.Fingerprint; RequestedOffsetBytes=$OffsetBytes

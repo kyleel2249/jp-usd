@@ -1,4 +1,0 @@
-name: JP-USD Windows driver analysis
-queries:
-  - uses: security-extended
-  - uses: microsoft/windows-drivers@1.10.0

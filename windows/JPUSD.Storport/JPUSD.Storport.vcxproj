@@ -43,6 +43,7 @@
     <ClCompile Include="JPUSD.Storport.c" />
     <ClInclude Include="JPUSD.Storport.ControlProtocol.h" />
     <Inf Include="JPUSD.Storport.Lab.inf" />
+    <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver' or '$(ConfigurationType)'=='DynamicLibrary'" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.WDK.x64" Version="10.0.28000.2526" />

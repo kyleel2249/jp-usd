@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable
 
@@ -49,8 +50,16 @@ class ExtentBlockPool:
         db.execute("PRAGMA foreign_keys=ON")
         return db
 
+    @contextmanager
+    def _db(self):
+        db = self._connect()
+        try:
+            yield db
+        finally:
+            db.close()
+
     def _initialize(self):
-        with self._connect() as db:
+        with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS metadata(
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -123,7 +132,7 @@ class ExtentBlockPool:
             raise BlockPoolError("Backing file size must be positive and sector aligned.")
         if size % self.extent_bytes:
             raise BlockPoolError("Backing file capacity must be a multiple of extent_bytes.")
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO members(member_id,path,capacity_bytes,sector_size,next_offset,online) "
@@ -135,7 +144,7 @@ class ExtentBlockPool:
                 "failure_domain": failure_domain, "backend": "regular-file-reference"}
 
     def members(self) -> list[dict]:
-        with self._connect() as db:
+        with self._db() as db:
             rows = db.execute("SELECT * FROM members ORDER BY member_id").fetchall()
         return [dict(row) for row in rows]
 
@@ -234,7 +243,6 @@ class ExtentBlockPool:
         self._validate_io(offset, len(payload))
         with self._lock:
             cursor = 0
-            touched = set()
             for extent, physical, count in self._segments(offset, len(payload)):
                 with open(extent["path"], "r+b", buffering=0) as stream:
                     stream.seek(physical)
@@ -243,7 +251,6 @@ class ExtentBlockPool:
                         raise BlockPoolError("Short write to backing member.")
                     stream.flush()
                     os.fsync(stream.fileno())
-                touched.add(extent["member_id"])
                 cursor += count
             with self._connect() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
@@ -255,7 +262,8 @@ class ExtentBlockPool:
             for member in self.members():
                 if not member["online"]:
                     raise MemberOffline(f"Member {member['member_id']} is offline.")
-                with open(member["path"], "rb", buffering=0) as stream:
+                with open(member["path"], "r+b", buffering=0) as stream:
+                    stream.flush()
                     os.fsync(stream.fileno())
             with self._connect() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "

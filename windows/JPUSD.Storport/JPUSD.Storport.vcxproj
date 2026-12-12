@@ -15,7 +15,7 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Driver</ConfigurationType><DriverType>Miniport</DriverType><DriverTargetPlatform>Universal</DriverTargetPlatform>
     <UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
-    <TargetVersion>Windows10</TargetVersion>
+    <TargetVersion>Windows10</TargetVersion><DriverPackageType>PlugAndPlay</DriverPackageType>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Driver</ConfigurationType><DriverType>Miniport</DriverType><DriverTargetPlatform>Universal</DriverTargetPlatform>
@@ -41,6 +41,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="JPUSD.Storport.c" />
+    <ClInclude Include="JPUSD.Storport.ControlProtocol.h" />
+    <Inf Include="JPUSD.Storport.Lab.inf" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.WDK.x64" Version="10.0.28000.2526" />

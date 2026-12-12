@@ -49,7 +49,7 @@ switch ($Action) {
         if ($PhysicalDiskUniqueIds.Count -lt 1) { throw 'Plan requires exact PhysicalDiskUniqueIds.' }
         $selected = @($inventory.PhysicalDisks | Where-Object { $PhysicalDiskUniqueIds -ccontains $_.UniqueId })
         if ($selected.Count -ne $PhysicalDiskUniqueIds.Count) { throw 'One or more requested physical-disk UniqueIds were not found or were duplicated.' }
-        $ineligible = @($selected | Where-Object { -not $_.CanPool -or $_.HealthStatus -ne 'Healthy' -or $_.IsBoot -eq $true -or $_.IsSystem -eq $true -or $_.IsOffline -eq $true -or $_.IsReadOnly -eq $true })
+        $ineligible = @($selected | Where-Object { -not $_.CanPool -or $_.HealthStatus -ne 'Healthy' -or $_.IsBoot -ne $false -or $_.IsSystem -ne $false -or $_.IsOffline -ne $false -or $_.IsReadOnly -ne $false -or $_.SizeBytes -le 0 -or $_.LogicalSectorSize -notin @(512,4096) -or $_.PhysicalSectorSize -notin @(512,4096) })
         if ($ineligible.Count -gt 0) { throw ('Selected disks are not eligible: ' + (($ineligible | ForEach-Object { $_.UniqueId }) -join ', ')) }
         if (@($PhysicalDiskUniqueIds | Select-Object -Unique).Count -ne $PhysicalDiskUniqueIds.Count) { throw 'Duplicate physical-disk identities are not allowed.' }
         if ($Resiliency -eq 'Mirror' -and $selected.Count -lt 2) { throw 'Mirror requires at least two eligible physical disks.' }
@@ -93,8 +93,31 @@ switch ($Action) {
             $matches = @(Get-PhysicalDisk | Where-Object { $_.UniqueId -ceq $id })
             if ($matches.Count -ne 1 -or -not $matches[0].CanPool -or $matches[0].HealthStatus -ne 'Healthy') { throw "Disk identity or eligibility changed since planning: $id" }
             $osDisk = $null
-            if ($null -ne $matches[0].DeviceId -and "$($matches[0].DeviceId)" -match '^\d+$') { $osDisk = Get-Disk -Number ([int]$matches[0].DeviceId) -ErrorAction SilentlyContinue }
-            if ($osDisk -and ($osDisk.IsBoot -or $osDisk.IsSystem -or $osDisk.IsOffline -or $osDisk.IsReadOnly)) { throw "Disk is protected or unavailable: $id" }
+            if ($null -ne $matches[0].DeviceId -and "$($matches[0].DeviceId)" -match '^\d+
+            $selected += $matches[0]
+        }
+        $subsystem = Get-JPUSDStorageSubsystem
+        if ($PSCmdlet.ShouldProcess(($PhysicalDiskUniqueIds -join ', '), "Create destructive Storage Spaces pool '$PoolName' and virtual disk '$VirtualDiskName'")) {
+            $pool = New-StoragePool -FriendlyName $PoolName -StorageSubsystemUniqueId $subsystem.UniqueId -PhysicalDisks $selected -ErrorAction Stop
+            try {
+                $virtual = New-VirtualDisk -StoragePoolFriendlyName $PoolName -FriendlyName $VirtualDiskName -ResiliencySettingName $Resiliency -ProvisioningType $Provisioning -Size $Size -ErrorAction Stop
+                if ($InitializeVolume) {
+                    $disk = $virtual | Get-Disk
+                    if ($disk.PartitionStyle -ne 'RAW') { throw 'New virtual disk is not RAW; refusing to initialize or format it.' }
+                    $initialized = Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru
+                    $partition = $initialized | New-Partition -UseMaximumSize -AssignDriveLetter
+                    Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel $VolumeLabel -Confirm:$false -ErrorAction Stop | Out-Null
+                }
+                [pscustomobject]@{ Pool=$pool.FriendlyName; VirtualDisk=$virtual.FriendlyName; Resiliency=$Resiliency; Provisioning=$Provisioning; InitializedVolume=[bool]$InitializeVolume; State='CREATED'; Note='Windows Storage Spaces owns physical member allocation and virtual-disk mapping.' } | ConvertTo-Json -Depth 6
+            } catch { throw "Storage Spaces creation did not complete. Inspect Get-StoragePool and Get-VirtualDisk before retrying. $($_.Exception.Message)" }
+        }
+        break
+    }
+}
+) { $osDisk = Get-Disk -Number ([int]$matches[0].DeviceId) -ErrorAction SilentlyContinue }
+            if (-not $osDisk) { throw "Cannot independently revalidate boot/system/online state for disk: $id" }
+            if ($osDisk.IsBoot -ne $false -or $osDisk.IsSystem -ne $false -or $osDisk.IsOffline -ne $false -or $osDisk.IsReadOnly -ne $false) { throw "Disk is protected or unavailable: $id" }
+            if ($matches[0].Size -le 0 -or $matches[0].HealthStatus -ne 'Healthy') { throw "Disk health or capacity is invalid: $id" }
             $selected += $matches[0]
         }
         $subsystem = Get-JPUSDStorageSubsystem

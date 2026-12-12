@@ -5,9 +5,7 @@ $ErrorActionPreference='Stop'
 $sourceRoot=$PSScriptRoot
 $serviceSource=Join-Path $sourceRoot 'service\JPUSD.Service.exe'
 $desktopSource=Join-Path $sourceRoot 'desktop\JPUSD.Desktop.exe'
-if (-not (Test-Path $serviceSource) -or -not (Test-Path $desktopSource)) {
-    throw 'Publish package is incomplete. Extract the complete JP-USD Windows package before installation.'
-}
+if (-not (Test-Path $serviceSource) -or -not (Test-Path $desktopSource)) { throw 'Publish package is incomplete. Extract the complete JP-USD Windows package before installation.' }
 $operatorSid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $serviceName='JPUSDStorage'
 $parent=Split-Path -Parent $InstallRoot
@@ -15,7 +13,9 @@ New-Item -ItemType Directory -Force -Path $parent | Out-Null
 $stage="$InstallRoot.__staging_$([guid]::NewGuid().ToString('N'))"
 $backup="$InstallRoot.__rollback_$([guid]::NewGuid().ToString('N'))"
 $hadInstall=Test-Path $InstallRoot
+$newInstallActivated=$false
 $serviceExists=[bool](Get-Service -Name $serviceName -ErrorAction SilentlyContinue)
+$oldOperatorSid=(Get-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -ErrorAction SilentlyContinue).OperatorSid
 try {
     New-Item -ItemType Directory -Force -Path (Join-Path $stage 'service'),(Join-Path $stage 'desktop') | Out-Null
     Copy-Item $serviceSource (Join-Path $stage 'service\JPUSD.Service.exe')
@@ -26,13 +26,11 @@ try {
         Move-Item -LiteralPath $InstallRoot -Destination $backup
     }
     Move-Item -LiteralPath $stage -Destination $InstallRoot
+    $newInstallActivated=$true
     $serviceExe=Join-Path $InstallRoot 'service\JPUSD.Service.exe'
     $binPath='"'+$serviceExe+'"'
-    if ($serviceExists) {
-        & sc.exe config $serviceName binPath= $binPath start= auto obj= LocalSystem
-    } else {
-        & sc.exe create $serviceName binPath= $binPath start= auto obj= LocalSystem DisplayName= 'JP-USD Storage Service'
-    }
+    if ($serviceExists) { & sc.exe config $serviceName binPath= $binPath start= auto obj= LocalSystem }
+    else { & sc.exe create $serviceName binPath= $binPath start= auto obj= LocalSystem DisplayName= 'JP-USD Storage Service' }
     if ($LASTEXITCODE -ne 0) { throw 'Windows service registration/configuration failed.' }
     & sc.exe description $serviceName 'JP-USD local storage control plane; operator SID restricted named pipe.'
     if ($LASTEXITCODE -ne 0) { throw 'Windows service description update failed.' }
@@ -42,13 +40,17 @@ try {
     if ($backup -and (Test-Path $backup)) { Remove-Item -LiteralPath $backup -Recurse -Force }
     Write-Host "JP-USD installed. Signed-in operator SID $operatorSid is authorized for the service control pipe."
     Write-Host "Desktop: $(Join-Path $InstallRoot 'desktop\JPUSD.Desktop.exe')"
-    Write-Host 'The current service exposes identity, status and read-only inventory only; no virtual disk driver is installed.'
+    Write-Host 'Current service capabilities: identity, status and read-only inventory. No virtual disk driver is installed.'
 }
 catch {
     try {
         if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue }
-        if (Test-Path $InstallRoot) { Remove-Item -LiteralPath $InstallRoot -Recurse -Force }
+        if ($newInstallActivated -and (Test-Path $InstallRoot)) { Remove-Item -LiteralPath $InstallRoot -Recurse -Force }
         if ($hadInstall -and (Test-Path $backup)) { Move-Item -LiteralPath $backup -Destination $InstallRoot }
+        if ($oldOperatorSid) {
+            New-Item -Path 'HKLM:\SOFTWARE\JPUSD' -Force | Out-Null
+            New-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -Value $oldOperatorSid -PropertyType String -Force | Out-Null
+        } else { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -ErrorAction SilentlyContinue }
         if ($serviceExists -and (Test-Path (Join-Path $InstallRoot 'service\JPUSD.Service.exe'))) {
             & sc.exe config $serviceName binPath= ('"'+(Join-Path $InstallRoot 'service\JPUSD.Service.exe')+'"') start= auto obj= LocalSystem | Out-Null
             Start-Service -Name $serviceName -ErrorAction SilentlyContinue

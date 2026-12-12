@@ -9,9 +9,8 @@ from urllib.parse import urlparse
 
 from .engine import StorageEngine
 
-
 MAX_BODY_BYTES = 64 * 1024
-ALLOWED_LOOPBACK_ORIGINS = {"http://127.0.0.1", "http://localhost"}
+ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def load_or_create_token(path: Path) -> str:
@@ -24,8 +23,7 @@ def load_or_create_token(path: Path) -> str:
             raise RuntimeError("Existing control token is invalid; rotate it securely.")
         return token
     token = secrets.token_urlsafe(48)
-    flags = "x"
-    with path.open(flags, encoding="utf-8") as handle:
+    with path.open("x", encoding="utf-8") as handle:
         handle.write(token + "\n")
         handle.flush()
     try:
@@ -34,7 +32,7 @@ def load_or_create_token(path: Path) -> str:
     except OSError:
         pass
     print(f"Created local API control token at: {path}")
-    print("Copy this token into the JP-USD Storage Console. Protect the token file.")
+    print("Copy the token into the JP-USD Storage Console. Protect the token file.")
     return token
 
 
@@ -44,7 +42,10 @@ def make_handler(engine: StorageEngine, control_token: str):
 
         def _origin(self):
             origin = self.headers.get("Origin", "")
-            return origin if origin in ALLOWED_LOOPBACK_ORIGINS else None
+            parsed = urlparse(origin)
+            if parsed.scheme == "http" and parsed.hostname in ALLOWED_LOOPBACK_HOSTS and not parsed.username:
+                return origin
+            return None
 
         def send_json(self, code, data):
             raw = json.dumps(data, default=str).encode("utf-8")
@@ -61,8 +62,7 @@ def make_handler(engine: StorageEngine, control_token: str):
             self.wfile.write(raw)
 
         def authorized(self):
-            header = self.headers.get("Authorization", "")
-            scheme, _, supplied = header.partition(" ")
+            scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
             if scheme.lower() != "bearer" or not supplied:
                 self.send_json(401, {"error": "Bearer token required."})
                 return False
@@ -109,6 +109,8 @@ def make_handler(engine: StorageEngine, control_token: str):
                     return self.send_json(200, {"members": engine.members()})
                 if route == "/api/objects":
                     return self.send_json(200, {"objects": engine.list_objects()})
+                if route == "/api/audit":
+                    return self.send_json(200, engine.audit_status())
                 if route.startswith("/api/verify/"):
                     object_id = route.rsplit("/", 1)[-1]
                     return self.send_json(200, engine.verify(object_id))

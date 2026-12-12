@@ -2,6 +2,7 @@ from __future__ import annotations
 import hashlib, json, os, shutil, sqlite3, tempfile, threading, time, uuid
 from contextlib import contextmanager
 from pathlib import Path
+from .device_safety import AuditChain
 
 class StorageError(RuntimeError): pass
 class InsufficientCapacity(StorageError): pass
@@ -14,7 +15,9 @@ class StorageEngine:
     """
     def __init__(self, root):
         self.root=Path(root).resolve(); self.root.mkdir(parents=True,exist_ok=True)
-        self.db_path=self.root/"metadata.sqlite3"; self.lock=threading.RLock(); self._init_db()
+        self.db_path=self.root/"metadata.sqlite3"; self.lock=threading.RLock()
+        self.audit=AuditChain(self.root/"audit.jsonl")
+        self._init_db()
     @contextmanager
     def _db(self):
         db=sqlite3.connect(self.db_path,timeout=30,isolation_level=None); db.row_factory=sqlite3.Row
@@ -39,7 +42,10 @@ class StorageEngine:
         p=Path(path).resolve(); p.mkdir(parents=True,exist_ok=True)
         if p==self.root or self.root in p.parents: raise StorageError("Member cannot be inside metadata root.")
         mid=member_id or str(uuid.uuid4())
-        with self._db() as db: db.execute("INSERT INTO members VALUES(?,?,1,?)",(mid,str(p),time.time()))
+        with self.lock:
+            self.audit.append({"action":"member_add_requested","member_id":mid,"path":str(p)})
+            with self._db() as db: db.execute("INSERT INTO members VALUES(?,?,1,?)",(mid,str(p),time.time()))
+            self.audit.append({"action":"member_added","member_id":mid,"path":str(p)})
         return mid
     def members(self):
         with self._db() as db: rows=db.execute("SELECT * FROM members ORDER BY created").fetchall()
@@ -76,6 +82,7 @@ class StorageEngine:
             candidates.sort(key=lambda x:x["free_bytes"],reverse=True)
             if len(candidates)<replicas: raise InsufficientCapacity(f"Need {replicas} members with {size} bytes free.")
             chosen=candidates[:replicas]; staged=[]
+            self.audit.append({"action":"object_put_requested","object_id":oid,"name":name,"replicas":replicas,"sha256":digest})
             try:
                 with self._db() as db:
                     db.execute("BEGIN IMMEDIATE")
@@ -98,11 +105,13 @@ class StorageEngine:
                     with self._db() as db:
                         db.execute("INSERT INTO replicas VALUES(?,?,?,?)",
                                    (oid,member["id"],str(final.relative_to(member["path"])),digest))
+                self.audit.append({"action":"object_commit_intent","object_id":oid,"replicas":len(staged)})
                 with self._db() as db:
                     db.execute("BEGIN IMMEDIATE")
                     db.execute("UPDATE objects SET state='COMMITTED' WHERE id=?",(oid,))
                     self._journal(db,tx,"COMMITTED",{"object_id":oid,"replicas":len(staged)})
                     db.commit()
+                self.audit.append({"action":"object_committed","object_id":oid,"replicas":len(staged)})
                 return {"id":oid,"name":name,"size":size,"sha256":digest,"state":"COMMITTED","replicas":len(staged)}
             except Exception as exc:
                 for _,temporary,final in staged:
@@ -113,6 +122,7 @@ class StorageEngine:
                     db.execute("DELETE FROM replicas WHERE object_id=?",(oid,))
                     db.execute("UPDATE objects SET state='DEGRADED' WHERE id=?",(oid,))
                     self._journal(db,tx,"ABORTED",{"error":str(exc)})
+                self.audit.append({"action":"object_put_aborted","object_id":oid,"reason":str(exc)})
                 raise
     def list_objects(self):
         with self._db() as db: rows=db.execute("SELECT * FROM objects ORDER BY created DESC").fetchall()
@@ -128,9 +138,11 @@ class StorageEngine:
             try: actual=self._hash_file(path)
             except OSError: actual=None
             checks.append({"member_id":replica["member_id"],"ok":actual==obj["sha256"],"sha256":actual})
-        return {"object_id":oid,"expected_sha256":obj["sha256"],"replicas":checks,
-                "healthy":len(checks)==obj["expected_replicas"] and all(c["ok"] for c in checks)}
+        healthy=len(checks)==obj["expected_replicas"] and all(c["ok"] for c in checks)
+        self.audit.append({"action":"object_verified","object_id":oid,"healthy":healthy,"replicas_checked":len(checks)})
+        return {"object_id":oid,"expected_sha256":obj["sha256"],"replicas":checks,"healthy":healthy}
     def recover(self):
+        self.audit.append({"action":"recovery_started"})
         reconciled=0
         with self._db() as db:
             rows=db.execute("SELECT id,sha256,expected_replicas FROM objects WHERE state='PREPARING'").fetchall()
@@ -147,24 +159,25 @@ class StorageEngine:
                 for member_id in plan.get("members",[]):
                     member=db.execute("SELECT path FROM members WHERE id=?",(member_id,)).fetchone()
                     if not member: continue
-                    directory=Path(member["path"])/".jp-usd"/"objects"
-                    final=directory/oid
+                    final=Path(member["path"])/".jp-usd"/"objects"/oid
                     if self._matches(final,row["sha256"]):
                         relative=str(final.relative_to(member["path"]))
-                        db.execute("INSERT OR IGNORE INTO replicas VALUES(?,?,?,?)",
-                                   (oid,member_id,relative,row["sha256"]))
+                        db.execute("INSERT OR IGNORE INTO replicas VALUES(?,?,?,?)",(oid,member_id,relative,row["sha256"]))
                         good+=1
                 state="COMMITTED" if good>=row["expected_replicas"] else "DEGRADED"
                 db.execute("UPDATE objects SET state=? WHERE id=?",(state,oid))
                 self._journal(db,"recovery-"+oid,state,{"valid_replicas":good,"expected_replicas":row["expected_replicas"]})
                 reconciled+=1
+        self.audit.append({"action":"recovery_completed","objects_reconciled":reconciled})
         return {"reconciled":reconciled}
     @classmethod
     def _matches(cls,path,digest):
         try: return cls._hash_file(path)==digest
         except OSError: return False
+    def audit_status(self):
+        return self.audit.verify()
     def status(self):
         members=self.members(); objects=self.list_objects()
-        return {"service":"JP-USD Storage Engine","version":"0.3.0","member_count":len(members),
+        return {"service":"JP-USD Storage Engine","version":"0.3.1","member_count":len(members),
                 "object_count":len(objects),"committed_bytes":sum(o["size"] for o in objects if o["state"]=="COMMITTED"),
-                "members":members,"objects":objects}
+                "members":members,"objects":objects,"audit":self.audit_status()}

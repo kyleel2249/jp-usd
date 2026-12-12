@@ -49,16 +49,38 @@ class ApiTests(unittest.TestCase):
             self.request("/api/status", token="incorrect-token")
         self.assertEqual(caught.exception.code, 403)
 
-    def test_authenticated_status(self):
+    def test_authenticated_status_and_audit(self):
         status, body = self.request("/api/status", token=self.token)
         self.assertEqual(status, 200)
         self.assertEqual(body["service"], "JP-USD Storage Engine")
+        self.assertTrue(body["audit"]["valid"])
 
     def test_add_member_requires_token_and_registers_path(self):
         member_path = Path(self.temp.name) / "member"
         status, body = self.request("/api/members", "POST", {"path": str(member_path)}, self.token)
         self.assertEqual(status, 201)
         self.assertEqual(self.engine.members()[0]["id"], body["id"])
+
+    def test_store_and_verify_file_through_api(self):
+        root = Path(self.temp.name)
+        member = root / "member"
+        self.engine.add_member(member)
+        source = root / "payload.bin"
+        source.write_bytes(b"transactional file payload")
+        status, body = self.request("/api/objects", "POST",
+                                    {"name": "payload.bin", "source": str(source), "replicas": 1},
+                                    self.token)
+        self.assertEqual(status, 201)
+        _, verified = self.request("/api/verify/" + body["id"], token=self.token)
+        self.assertTrue(verified["healthy"])
+
+    def test_origin_rejects_non_loopback(self):
+        req = Request(self.base + "/api/status", headers={
+            "Authorization": "Bearer " + self.token,
+            "Origin": "https://attacker.example"
+        })
+        with urlopen(req, timeout=3) as response:
+            self.assertNotIn("Access-Control-Allow-Origin", response.headers)
 
 
 if __name__ == "__main__":

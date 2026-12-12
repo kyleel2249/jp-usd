@@ -127,6 +127,19 @@ class ExtentBlockPool:
             raise ValueError("member_id is required")
         if sector_size not in (512, 4096):
             raise ValueError("sector_size must be 512 or 4096")
+        # Reject Windows device namespaces before pathlib attempts resolution.
+        # Resolving \\\\.\\PhysicalDriveN can raise platform-specific OSError
+        # (or probe the device) instead of the stable reference-backend error.
+        raw_path = os.fspath(backing_file)
+        if isinstance(raw_path, bytes):
+            raw_path = os.fsdecode(raw_path)
+        normalized = raw_path.replace("/", "\\\\").casefold()
+        if (normalized.startswith("\\\\\\\\.\\\\") or
+                normalized.startswith("\\\\\\\\?\\\\globalroot\\\\device\\\\") or
+                normalized.startswith("\\\\device\\\\harddisk")):
+            raise BlockPoolError(
+                "Physical device paths are not accepted by the regular-file reference backend."
+            )
         path = Path(backing_file).resolve(strict=True)
         if not path.is_file():
             raise BlockPoolError("Only regular backing files are accepted by this reference backend.")

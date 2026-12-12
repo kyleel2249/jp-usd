@@ -56,7 +56,7 @@ The miniport must register as a virtual adapter using the Storport-supported vir
 
 - [ ] Replace the no-device WDM foundation with a separate Storport VMiniport project and retain the foundation only as a toolchain smoke test until removal is safe.
 - [ ] Compile against pinned WDK/SDK packages with warnings-as-errors; inspect generated symbols, imports and binary metadata.
-- [ ] Add unit tests for CDB parsing, checked LBA arithmetic, sense mapping, geometry and state-machine transitions.
+- [ ] Complete unit tests for CDB parsing, checked LBA arithmetic, sense mapping, geometry and state-machine transitions. A pure CDB parser helper and initial host-side regression tests are now present and wired into the Windows WDK workflow; this is not yet integrated into a Storport miniport.
 - [ ] Add a deterministic fake backend and host-side request-engine tests for completion races, cancellation, timeout, reset, service loss and teardown.
 - [ ] Add INF/catalog packaging and validate installation metadata; never install an unsigned or unreviewed driver on a production workstation.
 - [ ] Run Static Driver Verifier, Code Analysis, Driver Verifier and kernel fault-injection on isolated disposable VMs.

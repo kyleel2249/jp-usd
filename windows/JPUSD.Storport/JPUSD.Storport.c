@@ -3,6 +3,9 @@
 #include <ntddscsi.h>
 #include "JPUSD.Storport.ControlProtocol.h"
 
+C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_REQUEST) == 24);
+C_ASSERT(sizeof(JPUSD_STORPORT_SERVICE_RESPONSE) == 32);
+
 /*
  * JP-USD Storport virtual miniport integration milestone.
  *
@@ -232,7 +235,7 @@ JpusdHwProcessServiceRequest(PVOID DeviceExtension, PVOID IrpPointer)
     }
 
     RtlCopyMemory(&request, systemBuffer, sizeof(request));
-    if (request.Size != sizeof(request) ||
+    if (request.Size != (ULONG)sizeof(request) ||
         request.Version != JPUSD_STORPORT_PROTOCOL_VERSION ||
         request.Reserved != 0 ||
         request.RequestId == 0) {
@@ -250,7 +253,7 @@ JpusdHwProcessServiceRequest(PVOID DeviceExtension, PVOID IrpPointer)
     }
 
     RtlZeroMemory(&response, sizeof(response));
-    response.Size = sizeof(response);
+    response.Size = (ULONG)sizeof(response);
     response.Version = JPUSD_STORPORT_PROTOCOL_VERSION;
     response.Status = STATUS_SUCCESS;
     response.AdapterState = (ULONG)InterlockedCompareExchange(

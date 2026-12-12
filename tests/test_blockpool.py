@@ -56,6 +56,28 @@ class ExtentBlockPoolTests(unittest.TestCase):
         with self.assertRaises(MemberOffline):
             self.pool.flush()
 
+    def test_evacuate_member_copies_data_before_mapping_switch_and_removal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pool = ExtentBlockPool(root / "metadata", extent_bytes=4096)
+            source = ExtentBlockPool.create_member_image(root / "source.bin", 4096)
+            destination = ExtentBlockPool.create_member_image(root / "destination.bin", 8192)
+            pool.add_member("member-a", source, sector_size=512)
+            pool.add_member("member-b", destination, sector_size=512)
+            pool.allocate()
+
+            payload = bytes((i * 13) % 251 for i in range(4096))
+            pool.write(0, payload)
+            self.assertEqual(pool.mapping()[0]["member_id"], "member-a")
+
+            result = pool.evacuate_member("member-a")
+            self.assertEqual(result["extents_moved"], 1)
+            self.assertEqual(pool.mapping()[0]["member_id"], "member-b")
+            self.assertEqual(pool.read(0, len(payload)), payload)
+
+            pool.remove_member("member-a")
+            self.assertTrue(source.exists(), "member removal must not delete backing data")
+
     def test_member_wal_is_replayed_through_extent_mapping(self):
         self.pool.allocate()
         device = self.pool._device_for("disk-a")

@@ -33,7 +33,6 @@ C_ASSERT(sizeof(JPUSD_XFER_HEADER) == 64);
 typedef struct _JPUSD_ADAPTER_EXTENSION {
     volatile LONG LifecycleState;
     ULONG Signature;
-    KSPIN_LOCK Lock;            /* guards every field below */
     JPUSD_TRANSPORT Transport;
     ULONGLONG CapacityBlocks;   /* 0 while no service is attached */
     ULONG BlockBytes;
@@ -41,8 +40,7 @@ typedef struct _JPUSD_ADAPTER_EXTENSION {
     ULONGLONG NextSessionId;
     ULONGLONG TickSeconds;
     ULONGLONG LastServiceTick;
-    KTIMER Timer;
-    KDPC TimerDpc;
+    PVOID TimerHandle;
 } JPUSD_ADAPTER_EXTENSION, *PJPUSD_ADAPTER_EXTENSION;
 
 #define JPUSD_ADAPTER_SIGNATURE 'DSUJ'
@@ -55,6 +53,18 @@ HW_ADAPTER_CONTROL JpusdHwAdapterControl;
 HW_FREE_ADAPTER_RESOURCES JpusdHwFreeAdapterResources;
 HW_PROCESS_SERVICE_REQUEST JpusdHwProcessServiceRequest;
 HW_COMPLETE_SERVICE_IRP JpusdHwCompleteServiceIrp;
+
+static VOID
+JpusdAcquireLock(PJPUSD_ADAPTER_EXTENSION Extension, PSTOR_LOCK_HANDLE LockHandle)
+{
+    StorPortAcquireSpinLock(Extension, StartIoLock, NULL, LockHandle);
+}
+
+static VOID
+JpusdReleaseLock(PJPUSD_ADAPTER_EXTENSION Extension, PSTOR_LOCK_HANDLE LockHandle)
+{
+    StorPortReleaseSpinLock(Extension, LockHandle);
+}
 
 /* SRBs reclaimed under the lock are completed after it is released. */
 typedef struct _JPUSD_DONE_LIST {
@@ -132,23 +142,39 @@ JpusdDetachLocked(PJPUSD_ADAPTER_EXTENSION Extension, JPUSD_DONE_LIST *Done)
     JpusdResetLocked(Extension, Done);
 }
 
-static KDEFERRED_ROUTINE JpusdTimerDpcRoutine;
+static VOID JpusdTimerRoutine(PVOID DeviceExtension, PVOID Context);
+
+static VOID
+JpusdScheduleTimer(PJPUSD_ADAPTER_EXTENSION Extension)
+{
+    if (Extension != NULL && Extension->TimerHandle != NULL) {
+        (VOID)StorPortRequestTimer(Extension, Extension->TimerHandle,
+            JpusdTimerRoutine, NULL, 1000000ULL, 0);
+    }
+}
+
+static VOID
+JpusdCancelTimer(PJPUSD_ADAPTER_EXTENSION Extension)
+{
+    if (Extension != NULL && Extension->TimerHandle != NULL) {
+        (VOID)StorPortRequestTimer(Extension, Extension->TimerHandle,
+            JpusdTimerRoutine, NULL, 0, 0);
+    }
+}
 
 _Use_decl_annotations_
 static VOID
-JpusdTimerDpcRoutine(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
+JpusdTimerRoutine(PVOID DeviceExtension, PVOID Context)
 {
-    PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)Context;
+    PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
     JPUSD_DONE_LIST done;
     BOOLEAN lost = FALSE;
-    KIRQL irql;
+    STOR_LOCK_HANDLE lockHandle;
 
-    UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    if (extension == NULL) return;
+    UNREFERENCED_PARAMETER(Context);
+    if (extension == NULL || extension->Signature != JPUSD_ADAPTER_SIGNATURE) return;
     done.Count = 0;
-    KeAcquireSpinLock(&extension->Lock, &irql);
+    JpusdAcquireLock(extension, &lockHandle);
     extension->TickSeconds++;
     (VOID)JpusdTransportSweepTimeouts(&extension->Transport, extension->TickSeconds,
         JPUSD_REQUEST_TIMEOUT_SECONDS, JpusdCollect, &done);
@@ -157,9 +183,11 @@ JpusdTimerDpcRoutine(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
         JpusdDetachLocked(extension, &done);
         lost = TRUE;
     }
-    KeReleaseSpinLock(&extension->Lock, irql);
+    JpusdReleaseLock(extension, &lockHandle);
     JpusdCompleteList(extension, &done);
     if (lost) StorPortNotification(BusChangeDetected, extension, 0);
+    if (InterlockedCompareExchange(&extension->LifecycleState, 0, 0) == JPUSD_ADAPTER_STATE_RUNNING)
+        JpusdScheduleTimer(extension);
 }
 
 _Use_decl_annotations_
@@ -175,6 +203,7 @@ JpusdVirtualFindAdapter(
 )
 {
     PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
+    LARGE_INTEGER performanceCounter;
 
     UNREFERENCED_PARAMETER(HwContext);
     UNREFERENCED_PARAMETER(BusInformation);
@@ -203,17 +232,19 @@ JpusdVirtualFindAdapter(
     ConfigInfo->MultipleRequestPerLu = TRUE;
     ConfigInfo->NeedPhysicalAddresses = FALSE;
 
-    KeInitializeSpinLock(&extension->Lock);
     JpusdTransportInitialize(&extension->Transport);
     (VOID)JpusdTransportStart(&extension->Transport);
     extension->CapacityBlocks = 0;
     extension->BlockBytes = 0;
     extension->SessionId = 0;
-    extension->NextSessionId = (ULONGLONG)KeQueryPerformanceCounter(NULL).QuadPart | 1;
+    if (StorPortQueryPerformanceCounter(DeviceExtension, NULL, &performanceCounter) != STOR_STATUS_SUCCESS)
+        return SP_RETURN_ERROR;
+    extension->NextSessionId = (ULONGLONG)performanceCounter.QuadPart | 1;
     extension->TickSeconds = 0;
     extension->LastServiceTick = 0;
-    KeInitializeTimer(&extension->Timer);
-    KeInitializeDpc(&extension->TimerDpc, JpusdTimerDpcRoutine, extension);
+    extension->TimerHandle = NULL;
+    if (StorPortInitializeTimer(DeviceExtension, &extension->TimerHandle) != STOR_STATUS_SUCCESS)
+        return SP_RETURN_ERROR;
     extension->Signature = JPUSD_ADAPTER_SIGNATURE;
     InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_DISCOVERED);
 
@@ -231,11 +262,7 @@ JpusdHwInitialize(PVOID DeviceExtension)
     }
 
     InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_RUNNING);
-    {
-        LARGE_INTEGER due;
-        due.QuadPart = -10LL * 1000 * 1000;
-        (VOID)KeSetTimerEx(&extension->Timer, due, 1000, &extension->TimerDpc);
-    }
+    JpusdScheduleTimer(extension);
     return TRUE;
 }
 
@@ -246,7 +273,7 @@ JpusdExecuteScsi(PJPUSD_ADAPTER_EXTENSION Extension, PSCSI_REQUEST_BLOCK Srb)
     PVOID data = NULL;
     ULONGLONG requestId;
     ULONG submit = JPUSD_TRANSPORT_OK;
-    KIRQL irql;
+    STOR_LOCK_HANDLE lockHandle;
 
     if (Srb->DataTransferLength != 0 &&
         StorPortGetSystemAddress(Extension, Srb, &data) != STOR_STATUS_SUCCESS) {
@@ -256,9 +283,9 @@ JpusdExecuteScsi(PJPUSD_ADAPTER_EXTENSION Extension, PSCSI_REQUEST_BLOCK Srb)
         return;
     }
 
-    KeAcquireSpinLock(&Extension->Lock, &irql);
+    JpusdAcquireLock(Extension, &lockHandle);
     if (Srb->PathId != 0 || Srb->TargetId != 0 || Srb->Lun != 0 || Extension->SessionId == 0) {
-        KeReleaseSpinLock(&Extension->Lock, irql);
+        JpusdReleaseLock(Extension, &lockHandle);
         Srb->SrbStatus = SRB_STATUS_NO_DEVICE;
         Srb->DataTransferLength = 0;
         StorPortNotification(RequestComplete, Extension, Srb);
@@ -275,11 +302,11 @@ JpusdExecuteScsi(PJPUSD_ADAPTER_EXTENSION Extension, PSCSI_REQUEST_BLOCK Srb)
             Srb, Extension->TickSeconds, &requestId);
         if (submit == JPUSD_TRANSPORT_OK) {
             if (result.Action != JPUSD_TARGET_FLUSH) Srb->DataTransferLength = result.TransferBytes;
-            KeReleaseSpinLock(&Extension->Lock, irql);
+            JpusdReleaseLock(Extension, &lockHandle);
             return; /* the transport owns the SRB now */
         }
     }
-    KeReleaseSpinLock(&Extension->Lock, irql);
+    JpusdReleaseLock(Extension, &lockHandle);
 
     if (result.Action != JPUSD_TARGET_COMPLETE) {
         Srb->SrbStatus = SRB_STATUS_BUSY; /* queue full: Storport retries */
@@ -303,7 +330,7 @@ JpusdHwStartIo(PVOID DeviceExtension, PSCSI_REQUEST_BLOCK Srb)
     ULONG submit;
     ULONGLONG requestId;
     UCHAR status = SRB_STATUS_SUCCESS;
-    KIRQL irql;
+    STOR_LOCK_HANDLE lockHandle;
 
     if (Srb == NULL) {
         return FALSE;
@@ -322,35 +349,35 @@ JpusdHwStartIo(PVOID DeviceExtension, PSCSI_REQUEST_BLOCK Srb)
 
     case SRB_FUNCTION_FLUSH:
     case SRB_FUNCTION_SHUTDOWN:
-        KeAcquireSpinLock(&extension->Lock, &irql);
+        JpusdAcquireLock(extension, &lockHandle);
         if (extension->SessionId != 0) {
             Srb->SrbStatus = SRB_STATUS_PENDING;
             submit = JpusdTransportSubmit(&extension->Transport, JPUSD_REQUEST_OP_FLUSH, 0, 0,
                 Srb, extension->TickSeconds, &requestId);
             if (submit == JPUSD_TRANSPORT_OK) {
-                KeReleaseSpinLock(&extension->Lock, irql);
+                JpusdReleaseLock(extension, &lockHandle);
                 return TRUE;
             }
             status = SRB_STATUS_BUSY;
         }
-        KeReleaseSpinLock(&extension->Lock, irql);
+        JpusdReleaseLock(extension, &lockHandle);
         break;
 
     case SRB_FUNCTION_ABORT_COMMAND:
-        KeAcquireSpinLock(&extension->Lock, &irql);
+        JpusdAcquireLock(extension, &lockHandle);
         if (JpusdTransportCancelSrb(&extension->Transport, Srb->NextSrb,
                 JpusdCollect, &done) == 0) {
             status = SRB_STATUS_ABORT_FAILED;
         }
-        KeReleaseSpinLock(&extension->Lock, irql);
+        JpusdReleaseLock(extension, &lockHandle);
         break;
 
     case SRB_FUNCTION_RESET_BUS:
     case SRB_FUNCTION_RESET_DEVICE:
     case SRB_FUNCTION_RESET_LOGICAL_UNIT:
-        KeAcquireSpinLock(&extension->Lock, &irql);
+        JpusdAcquireLock(extension, &lockHandle);
         JpusdResetLocked(extension, &done);
-        KeReleaseSpinLock(&extension->Lock, irql);
+        JpusdReleaseLock(extension, &lockHandle);
         break;
 
     case SRB_FUNCTION_PNP:
@@ -374,7 +401,7 @@ JpusdHwResetBus(PVOID DeviceExtension, ULONG PathId)
 {
     PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
     JPUSD_DONE_LIST done;
-    KIRQL irql;
+    STOR_LOCK_HANDLE lockHandle;
 
     UNREFERENCED_PARAMETER(PathId);
 
@@ -383,9 +410,9 @@ JpusdHwResetBus(PVOID DeviceExtension, ULONG PathId)
     }
 
     done.Count = 0;
-    KeAcquireSpinLock(&extension->Lock, &irql);
+    JpusdAcquireLock(extension, &lockHandle);
     JpusdResetLocked(extension, &done);
-    KeReleaseSpinLock(&extension->Lock, irql);
+    JpusdReleaseLock(extension, &lockHandle);
     JpusdCompleteList(extension, &done);
     return TRUE;
 }
@@ -403,7 +430,7 @@ JpusdTransfer(PJPUSD_ADAPTER_EXTENSION Extension, PUCHAR Buffer, ULONG InputLeng
     PVOID data;
     ULONG operation, length, bytes = sizeof(header);
     BOOLEAN rescan = FALSE;
-    KIRQL irql;
+    STOR_LOCK_HANDLE lockHandle;
 
     *Status = STATUS_SUCCESS;
     if (InputLength < sizeof(header) || OutputLength < sizeof(header)) {
@@ -423,7 +450,7 @@ JpusdTransfer(PJPUSD_ADAPTER_EXTENSION Extension, PUCHAR Buffer, ULONG InputLeng
 
     done.Count = 0;
     header.Status = JPUSD_XFER_STATUS_OK;
-    KeAcquireSpinLock(&Extension->Lock, &irql);
+    JpusdAcquireLock(Extension, &lockHandle);
 
     if (header.Operation == JPUSD_XFER_ATTACH) {
         if (Extension->SessionId != 0) {
@@ -504,7 +531,7 @@ JpusdTransfer(PJPUSD_ADAPTER_EXTENSION Extension, PUCHAR Buffer, ULONG InputLeng
         }
     }
 
-    KeReleaseSpinLock(&Extension->Lock, irql);
+    JpusdReleaseLock(Extension, &lockHandle);
     JpusdCompleteList(Extension, &done);
     if (rescan) StorPortNotification(BusChangeDetected, Extension, 0);
     if (!NT_SUCCESS(*Status)) return 0;
@@ -551,23 +578,19 @@ JpusdHwAdapterControl(
     case ScsiStopAdapter:
     {
         JPUSD_DONE_LIST done;
-        KIRQL irql;
+        STOR_LOCK_HANDLE lockHandle;
         done.Count = 0;
-        (VOID)KeCancelTimer(&extension->Timer);
-        KeAcquireSpinLock(&extension->Lock, &irql);
+        JpusdCancelTimer(extension);
+        JpusdAcquireLock(extension, &lockHandle);
         JpusdDetachLocked(extension, &done);
-        KeReleaseSpinLock(&extension->Lock, irql);
+        JpusdReleaseLock(extension, &lockHandle);
         JpusdCompleteList(extension, &done);
     }
         InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_STOPPED);
         return ScsiAdapterControlSuccess;
 
     case ScsiRestartAdapter:
-    {
-        LARGE_INTEGER due;
-        due.QuadPart = -10LL * 1000 * 1000;
-        (VOID)KeSetTimerEx(&extension->Timer, due, 1000, &extension->TimerDpc);
-    }
+    JpusdScheduleTimer(extension);
         InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_RUNNING);
         return ScsiAdapterControlSuccess;
 
@@ -662,11 +685,11 @@ JpusdHwProcessServiceRequest(PVOID DeviceExtension, PVOID IrpPointer)
     response.AdapterState = (ULONG)InterlockedCompareExchange(
         &extension->LifecycleState, 0, 0);
     {
-        KIRQL irql;
-        KeAcquireSpinLock(&extension->Lock, &irql);
+        STOR_LOCK_HANDLE lockHandle;
+        JpusdAcquireLock(extension, &lockHandle);
         response.Capabilities = extension->SessionId != 0 ? 1u : 0u; /* bit 0: backend attached */
         response.Generation = extension->Transport.Generation;
-        KeReleaseSpinLock(&extension->Lock, irql);
+        JpusdReleaseLock(extension, &lockHandle);
     }
     response.RequestId = request.RequestId;
 
@@ -698,9 +721,12 @@ JpusdHwFreeAdapterResources(PVOID DeviceExtension)
     PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
 
     if (extension != NULL && extension->Signature == JPUSD_ADAPTER_SIGNATURE) {
-        /* Rundown: no timer callback may outlive the adapter extension. */
-        (VOID)KeCancelTimer(&extension->Timer);
-        KeFlushQueuedDpcs();
+        /* Cancel and release the Storport-managed timer before extension teardown. */
+        JpusdCancelTimer(extension);
+        if (extension->TimerHandle != NULL) {
+            (VOID)StorPortFreeTimer(extension, extension->TimerHandle);
+            extension->TimerHandle = NULL;
+        }
         InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_REMOVED);
         extension->Signature = 0;
     }

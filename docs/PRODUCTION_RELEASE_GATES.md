@@ -7,7 +7,7 @@ A production release is blocked until every gate has objective, independently re
 - [x] WDM foundation builds x64 with warnings-as-errors in GitHub Actions (toolchain gate only; not a storage driver).
 - [x] Storport callback scaffold builds x64 with warnings-as-errors and passes WDK Universal ApiValidator in GitHub Actions (compile/API-layering gate only; it still returns NO_DEVICE for all SRBs).
 - [x] Bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback and versioned wire-layout host tests compile and pass WDK Universal ApiValidator.
-- [ ] Optional v2 service worker and WAL-backed file target compile and pass Windows integration tests; source has been added, but the first build exposed an invalid C# regex escape and the corrected build is pending.
+- [ ] Optional v2 service worker and WAL-backed file target compile and pass Windows integration tests; source has been added; the initial build exposed an invalid C# regex escape, which was corrected, and the Windows native service/WPF build passed on commit `c109a794` (run `48976781178`). The latest self-contained packaging build remains pending.
 - [x] Storport VMiniport selected; a separate WDK project registers the documented virtual-adapter callbacks and fails requests closed while no backend is attached.
 - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
 - [x] Userspace file-backed extent reference engine persists virtual-LBA mappings and tests cross-member READ/WRITE/FLUSH and 4K alignment; this is not physical-disk or Storport integration.
@@ -35,7 +35,7 @@ A production release is blocked until every gate has objective, independently re
 - [ ] Recovery and compatibility matrix verified.
 
 ## Current verified status
-The WDM foundation and Storport callback scaffold compile with x64 WDK. The Storport scaffold passes Universal ApiValidator, and its bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback plus 24-byte request/40-byte response wire ABI have host tests. It still completes all SRBs as `NO_DEVICE`; there is no OS-visible working disk, no READ/WRITE/flush backend, and no production block data path. A read-only service client now issues the status IOCTL to an explicitly configured `\\.\ScsiN:` path, but runtime device communication has not been tested.
+The WDM foundation and Storport callback scaffold compile with x64 WDK. The Storport VMiniport passes the documented v2 FETCH/COMPLETE/ATTACH/DETACH protocol into its host-tested transport and exposes SCSI READ/WRITE/FLUSH requests when a service session is attached. A service-side v2 file-backed lab worker and checksummed redo-WAL backend have now been added in source, with the worker disabled by default. Windows .NET service and WPF compilation passed on commit `c109a794` (run `48976781178`); self-contained packaging for later commits is still running. Driver loading and runtime validation remain pending.
 
 A lab-only root-enumerated INF source is present. Its first Inf2Cat run failed because the SYS was not included in the package folder. The project now adds `$(TargetPath)` to `FilesToPackage`, and the WDK package build is rerunning with INF/CAT output verification. The lab INF is not part of the production installer.
 

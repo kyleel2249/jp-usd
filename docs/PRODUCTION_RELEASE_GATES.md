@@ -32,7 +32,7 @@ A production release is blocked until every gate has objective, independently re
 - [ ] Recovery and compatibility matrix verified.
 
 ## Current verified status
-The WDM foundation and Storport callback scaffold compile with x64 WDK. The Storport scaffold passes Universal ApiValidator, and its bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback plus 24-byte request/40-byte response wire ABI have host tests. It still completes all SRBs as `NO_DEVICE`; there is no OS-visible working disk, no READ/WRITE/flush backend, no user-mode service client, and no production block data path.
+The WDM foundation and Storport callback scaffold compile with x64 WDK. The Storport scaffold passes Universal ApiValidator, and its bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback plus 24-byte request/40-byte response wire ABI have host tests. It still completes all SRBs as `NO_DEVICE`; there is no OS-visible working disk, no READ/WRITE/flush backend, and no production block data path. A read-only service client now issues the status IOCTL to an explicitly configured `\\.\ScsiN:` path, but runtime device communication has not been tested.
 
 A lab-only root-enumerated INF source is present. Its first Inf2Cat run failed because the SYS was not included in the package folder. The project now adds `$(TargetPath)` to `FilesToPackage`, and the WDK package build is rerunning with INF/CAT output verification. The lab INF is not part of the production installer.
 

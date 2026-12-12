@@ -80,6 +80,7 @@ class ExtentBlockPoolTests(unittest.TestCase):
             self.assertEqual(allocation["allocated_bytes"], 4096)
             self.assertEqual(allocation["extents"][0]["member_id"], "member-a")
             self.assertEqual(allocation["extents"][0]["member_offset"], 0)
+            pool.evacuate_member("member-a")
 
             pool.remove_member("member-a")
             self.assertTrue(source.exists(), "member removal must not delete backing data")

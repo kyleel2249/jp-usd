@@ -11,6 +11,13 @@ if($source -notmatch 'Microsoft\.Windows\.WDK\.x64'){throw 'The WDK x64 NuGet Pa
 if($source -notmatch 'WindowsKernelModeDriver10\.0'){throw 'The Windows kernel driver toolset is not configured.'}
 if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Driver\JPUSD.Driver.c'))){throw 'WDM foundation source is missing.'}
 if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.c'))){throw 'Storport VMiniport source is missing.'}
+$miniportSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.c') -Raw
+foreach($required in @('StorPortInitialize','STOR_FEATURE_VIRTUAL_MINIPORT','HwStartIo','HwAdapterControl','HwResetBus','HwFreeAdapterResources','ConfigInfo->VirtualDevice = TRUE')) {
+  if($miniportSource -notmatch [regex]::Escape($required)){throw "Storport VMiniport integration contract missing: $required"}
+}
+$miniportProjectSource=Get-Content -LiteralPath $storportProject -Raw
+if($miniportProjectSource -notmatch '<DriverType>Miniport</DriverType>'){throw 'Storport project must use the WDK Miniport driver type.'}
+if($miniportProjectSource -notmatch 'storport\.lib'){throw 'Storport project must link storport.lib.'}
 [pscustomobject]@{
   ComputerName=$env:COMPUTERNAME
   PowerShell=$PSVersionTable.PSVersion.ToString()

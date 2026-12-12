@@ -158,6 +158,10 @@ class ExtentBlockPool:
         device = DurableFileBlockDevice(path, size, sector_size)
         with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT COALESCE(MAX(sector_size),512) AS n FROM members").fetchone()["n"]
+            if sector_size > current and db.execute("SELECT 1 FROM extents LIMIT 1").fetchone():
+                raise BlockPoolError(
+                    "Adding this member would change the sector size of an allocated virtual disk.")
             db.execute(
                 "INSERT INTO members(member_id,path,capacity_bytes,sector_size,next_offset,online) "
                 "VALUES(?,?,?,?,0,1)",
@@ -334,6 +338,57 @@ class ExtentBlockPool:
                                 (1 if online else 0, member_id))
             if cursor.rowcount != 1:
                 raise KeyError(member_id)
+
+    def evacuate_member(self, member_id: str) -> dict:
+        """Move every extent off a member onto free space elsewhere.
+
+        Each extent is copied and made durable before its mapping is switched,
+        so an interruption leaves the old mapping intact and the call can be
+        repeated. The member must still be online and readable.
+        """
+        moved = 0
+        with self._lock:
+            members = {m["member_id"]: m for m in self.members()}
+            if member_id not in members:
+                raise KeyError(member_id)
+            if not members[member_id]["online"]:
+                raise MemberOffline(f"Member {member_id} is offline; it cannot be evacuated.")
+            mine = [e for e in self.mapping() if e["member_id"] == member_id]
+            free = sum(m["capacity_bytes"] - m["next_offset"] for m in members.values()
+                       if m["online"] and m["member_id"] != member_id)
+            if free < sum(e["length"] for e in mine):
+                raise BlockPoolError("Not enough free space on other members to evacuate.")
+            source = self._device_for(member_id)
+            for extent in mine:
+                target = next((m for m in self.members()
+                               if m["online"] and m["member_id"] != member_id
+                               and m["capacity_bytes"] - m["next_offset"] >= extent["length"]), None)
+                if target is None:
+                    raise BlockPoolError("Free space is too fragmented to evacuate the next extent.")
+                destination = self._device_for(target["member_id"])
+                destination.write(target["next_offset"],
+                                  source.read(extent["member_offset"], extent["length"]))
+                destination.flush()
+                with self._db() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("UPDATE extents SET member_id=?,member_offset=? WHERE logical_start=?",
+                               (target["member_id"], target["next_offset"], extent["logical_start"]))
+                    db.execute("UPDATE members SET next_offset=next_offset+? WHERE member_id=?",
+                               (extent["length"], target["member_id"]))
+                    db.commit()
+                moved += 1
+        return {"member_id": member_id, "extents_moved": moved}
+
+    def remove_member(self, member_id: str) -> None:
+        """Deregister an empty member. The backing file is left untouched."""
+        with self._lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM extents WHERE member_id=?", (member_id,)).fetchone():
+                raise BlockPoolError("Evacuate the member before removing it.")
+            if db.execute("DELETE FROM members WHERE member_id=?", (member_id,)).rowcount != 1:
+                raise KeyError(member_id)
+            db.commit()
+            self._devices.pop(member_id, None)
 
     def mapping(self) -> list[dict]:
         with self._db() as db:

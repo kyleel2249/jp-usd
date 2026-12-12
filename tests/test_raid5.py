@@ -27,7 +27,6 @@ class Raid5Tests(unittest.TestCase):
             self.assertTrue(a.recover()["replayed"])
             self.assertFalse(a.journal.exists())
     def test_crash_after_each_member_write_replays_complete_stripe(self):
-        from jpstorage.raid5 import RaidError
         payload=b"crash-consistency"
         padded=payload+bytes(512-len(payload))
         for fail_after in (1,2,3):

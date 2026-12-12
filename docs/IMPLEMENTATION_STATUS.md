@@ -17,11 +17,11 @@
 The installer authorizes the Windows SID of the account running the elevated installer. The service runs as LocalSystem and brokers only explicit commands to that SID; the user does not need direct access to SYSTEM. This does not add the account to the Windows Administrators group. Native service operations currently remain identity/status/inventory only. File-pool operations run as the signed-in user through the separate token-authenticated Python service. Administrative raw-device mutations are not enabled.
 
 ## Not production-complete or validated
-- No real Storport/KMDF virtual storage driver and no OS-visible pooled virtual block device. The WDM foundation source is not a storage driver and does not create a device.
+- No real Storport/KMDF virtual storage driver and no OS-visible pooled virtual block device. The WDM foundation source is not a storage driver and does not create a device. A Storport VMiniport architecture and acceptance contract is documented in docs/STORPORT_VMINIPORT_DESIGN.md; implementation has not started.
 - No kernel-integrated block pooling, production block RAID/parity, flush/FUA correctness, power-fail atomicity or block recovery.
 - Python pool is a file-level userspace reference engine; recovery and journal tests are not proof of production durability across arbitrary hardware/OS crashes.
 - Native service has no pool mutation API and WPF UI has no complete native RAID/health/recovery/raw-device workflows.
-- WDK build pipeline uses Microsoft's WDK NuGet package on a Windows 2025 / Visual Studio 2026 hosted runner. CI successfully compiled the x64 WDM foundation and uploaded an unsigned 5 KB .sys artifact; this is only a no-device toolchain foundation, not a storage driver.
+- WDK build pipeline uses pinned Microsoft's WDK NuGet packages on a Windows 2025 / Visual Studio 2026 hosted runner. CI successfully compiled the x64 WDM foundation and uploaded an unsigned 5 KB .sys artifact; this is only a no-device toolchain foundation, not a storage driver. Latest main-commit Python storage-engine tests and Windows executable packaging workflows also completed successfully.
 - Driver Verifier, Static Driver Verifier, HLK, kernel debugging, power-loss, surprise-removal, soak and physical device compatibility testing have not run.
 - No installable storage driver INF/CAT package, publisher-signed kernel driver, Microsoft attestation/WHQL, signed MSI, secure updater or certification evidence.
 - GitHub Windows EXE artifact is an unsigned CI package, not a production-signed installer.

@@ -9,5 +9,8 @@ $CC $F -I$D tests/scsi_protocol_tests.c $D/JPUSD.ScsiProtocol.c -o "$out/scsi"
 $CC $F -I$S tests/storport_service_protocol_tests.c -o "$out/protocol"
 $CC $F -DJPUSD_REQUEST_ENGINE_USER_TEST -Itests/shim -I$S tests/storport_request_engine_tests.c $S/JPUSD.RequestEngine.c -o "$out/engine"
 $CC $F -DJPUSD_REQUEST_ENGINE_USER_TEST -Itests/shim tests/transport_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c -o "$out/transport"
-$CC $F -Itests/kshim -I$S tests/miniport_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport"
-for t in scsi protocol engine transport miniport; do "$out/$t"; done
+# Full request-path simulation explicitly compiles the lab-enabled branch.
+$CC $F -DJPUSD_ENABLE_LAB_DATA_PLANE=1 -Itests/kshim -I$S tests/miniport_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport"
+# The default compile must refuse ATTACH and leave capacity/session unpublished.
+$CC $F -Itests/kshim -I$S tests/miniport_failclosed_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport-failclosed"
+for t in scsi protocol engine transport miniport miniport-failclosed; do "$out/$t"; done

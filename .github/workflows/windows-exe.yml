@@ -26,8 +26,10 @@ jobs:
           $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
           if (-not $project.SelectSingleNode('//m:DriverType[text()="WDM"]',$ns)) { throw 'WDK project must declare WDM driver type.' }
           if (-not (Test-Path windows/JPUSD.Driver/JPUSD.Driver.c)) { throw 'WDK foundation source is missing.' }
-          dotnet build windows/JPUSD.sln -c Release
-          if ($LASTEXITCODE -ne 0) { throw 'Windows solution build failed.' }
+          dotnet build windows/JPUSD.Service/JPUSD.Service.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Windows service build failed.' }
+          dotnet build windows/JPUSD.Desktop/JPUSD.Desktop.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'WPF desktop build failed.' }
       - name: Publish self-contained Windows service executable
         shell: powershell
         run: |

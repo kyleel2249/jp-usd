@@ -26,6 +26,10 @@ function Assert-Administrator {
 
 function Set-LabDirectoryAcl {
     New-Item -ItemType Directory -Path $labDirectory -Force | Out-Null
+    $labItem = Get-Item -LiteralPath $labDirectory -Force
+    if (($labItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'JP-USD lab directory cannot be a reparse point.'
+    }
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
     & $icacls $labDirectory '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not restrict the lab directory ACL to SYSTEM and Administrators.' }

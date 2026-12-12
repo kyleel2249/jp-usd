@@ -161,6 +161,33 @@ class Raid5Array:
             self.recover(); member=self._data_indices(stripe)[slot]; off=stripe*self.block_size
             try: return self._read(member,off)
             except OSError: return self._reconstruct(stripe,member,off)
+    def verify_parity(self):
+        """Read every stripe and verify its stored parity without modifying data.
+
+        A degraded array is not scrubbed: every member must be present so the
+        result cannot silently confuse missing data with valid zero-filled data.
+        """
+        with self.lock:
+            self.recover()
+            missing = self.failed_members()
+            if missing:
+                raise RaidError(f"cannot verify parity while members are missing: {missing}")
+            length = self._length()
+            stripes = (length + self.block_size - 1) // self.block_size
+            mismatches = []
+            for stripe in range(stripes):
+                offset = stripe * self.block_size
+                data = [self._read(member, offset) for member in self._data_indices(stripe)]
+                parity_member = self._parity_index(stripe)
+                stored_parity = self._read(parity_member, offset)
+                if self._xor(data) != stored_parity:
+                    mismatches.append({"stripe": stripe, "parity_member": parity_member})
+            return {
+                "stripes_checked": stripes,
+                "mismatches": mismatches,
+                "consistent": not mismatches,
+            }
+
     def _reconstruct(self,stripe,missing,off):
         try:
             blocks=[self._read(i,off) for i in range(len(self.members)) if i!=missing]

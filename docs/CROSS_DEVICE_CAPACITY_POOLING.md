@@ -77,3 +77,22 @@ Do not automatically grant unrestricted raw-disk write access to every process, 
 ## Current limitation
 
 This document defines the intended behavior; it does not implement raw unallocated-region discovery/reservation, a physical-disk block backend, an OS-visible virtual disk, or production RAID. The current Python engine is file-level and the current Storport project is a no-device lab scaffold. No user should place production data on a purported JP-USD virtual disk until all release gates are passed.
+
+
+## Implemented topology control-plane milestone
+
+A persistent topology catalogue now imports the read-only Windows inventory and
+records multiple named shared-pool plans alongside independent physical drives.
+It supports mixed supported bus types and models at the metadata level, requires
+typed stable-ID confirmation for pool assignment, records free-region and sector
+geometry information, and persistently fences assigned drives whose partition
+layout fingerprint changes. The authenticated loopback API and local console
+expose inventory import, pool-plan creation, drive assignment and independent
+fixed-drive classification.
+
+This does **not** reserve sectors or make a physical drive an active pool
+member. Pool assignments remain `POOL_MEMBER_PENDING_BACKEND`; active pooled
+capacity is reported as zero. A fixed-drive designation is accepted only when
+Windows explicitly reports that the device is not removable. See
+`docs/STORAGE_TOPOLOGY_CATALOG.md`. All physical block I/O and production
+virtual-disk release gates below remain outstanding.

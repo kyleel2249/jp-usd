@@ -9,7 +9,7 @@
 - Python loopback management API with bearer token, constant-time comparison, request-size limits, loopback CORS allow-list, embedded static console, member registration, file object placement, verification, recovery and audit endpoints.
 - Python transactional file-pool reference engine with SQLite WAL/FULL, whole-file replicas, streaming SHA-256, staging, POSIX directory sync, expected-replica metadata and interrupted transaction reconciliation.
 - Hash-chained audit log with verification; append fails closed if existing chain integrity is broken.
-- File-backed RAID-5 reference engine with rotating XOR parity, stripe WAL replay and single-member reconstruction/rebuild tests.
+- File-backed RAID-5 reference engine with rotating XOR parity, stripe WAL replay, single-member reconstruction/rebuild tests, versioned checksummed journals, strict member/stripe/block-length validation and POSIX directory fsync after journal replace/removal. Windows directory-entry durability is not yet proven by this Python reference engine.
 - Guarded raw-device operation planning with exact identity, backup evidence, protected-volume exclusions and firmware package validation only.
 - Python unit tests for engine, RAID-5, device safety, audit chain and authenticated local API.
 

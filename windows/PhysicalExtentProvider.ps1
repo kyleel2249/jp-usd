@@ -11,7 +11,7 @@ consume only the exact partition device path and a committed extent-map entry.
 [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
 param(
   [Parameter(Mandatory=$true)]
-  [ValidateSet('Inventory','Plan','Reserve','Release')]
+  [ValidateSet('Inventory','Plan','Verify','Reserve','Release')]
   [string]$Action,
   [string]$DiskUniqueId,
   [UInt64]$OffsetBytes,
@@ -141,6 +141,33 @@ if ($Action -eq 'Plan') {
     RequiresVerifiedBackup=$true; RequiresTypedIdentity=$true
     GPTPartitionType=$script:JPUSDPartitionType
   } | ConvertTo-Json -Depth 8
+  exit 0
+}
+
+if ($Action -eq 'Verify') {
+  if ([string]::IsNullOrWhiteSpace($ReservationId)) { throw 'Verify requires exact ReservationId (GPT partition GUID).' }
+  $matches = @(Get-Partition -DiskNumber $disk.Number | Where-Object {
+    ([string]$_.Guid).Trim('{}') -ieq $ReservationId.Trim('{}') -and
+    ([string]$_.GptType).Trim('{}') -ieq $script:JPUSDPartitionType
+  })
+  if ($matches.Count -ne 1) { throw 'Exact JP-USD reservation partition GUID was not found uniquely.' }
+  $partition = $matches[0]
+  if ($partition.IsBoot -or $partition.IsSystem -or @($partition.AccessPaths).Count -gt 0) {
+    throw 'Reservation is mounted or system-protected; refusing to register it.'
+  }
+  [pscustomobject]@{
+    State='VERIFIED_GPT_RESERVATION'; DiskUniqueId=$DiskUniqueId
+    DiskNumber=[int]$disk.Number; DiskSizeBytes=[UInt64]$disk.Size
+    LogicalSectorSize=[UInt32]$disk.LogicalSectorSize
+    PhysicalSectorSize=[UInt32]$disk.PhysicalSectorSize
+    PartitionGuid=([string]$partition.Guid).Trim('{}')
+    PartitionNumber=[int]$partition.PartitionNumber
+    OffsetBytes=[UInt64]$partition.Offset; LengthBytes=[UInt64]$partition.Size
+    GPTPartitionType=$script:JPUSDPartitionType
+    LayoutSha256=$snapshot.Fingerprint
+    AccessPaths=@($partition.AccessPaths)
+    Mode='READ_ONLY_VERIFICATION'
+  } | ConvertTo-Json -Depth 6
   exit 0
 }
 

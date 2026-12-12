@@ -168,3 +168,15 @@ ULONG JpusdTransportReset(JPUSD_TRANSPORT *T, JPUSD_TRANSPORT_RECLAIM Reclaim, P
     T->FifoHead = 0; T->FifoCount = 0;
     return n;
 }
+
+PSCSI_REQUEST_BLOCK JpusdTransportDispatchedSrb(JPUSD_TRANSPORT *T, ULONGLONG Id,
+    ULONGLONG Gen, ULONG *Operation, ULONG *ByteLength)
+{
+    LONG i;
+    if (T == NULL || Id == 0 || Operation == NULL || ByteLength == NULL) return NULL;
+    i = FindById(T, Id);
+    if (i < 0 || !T->Dispatched[i] || T->Slots[i].AdapterGeneration != Gen) return NULL;
+    *Operation = T->Slots[i].Operation;
+    *ByteLength = T->Slots[i].ByteLength;
+    return T->Slots[i].Srb;
+}

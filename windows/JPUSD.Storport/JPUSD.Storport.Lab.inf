@@ -1,5 +1,6 @@
 ; JP-USD Storport VMiniport LAB PACKAGE ONLY.
-; This adapter intentionally returns SRB_STATUS_NO_DEVICE for every request.
+; The adapter exposes no disk until an administrator-level service attaches a
+; backend. It has never been run on a Windows kernel: disposable test VMs only.
 ; It is not a production storage driver and must not be installed on a production host.
 
 [Version]
@@ -52,7 +53,7 @@ JPUSD.Storport.Lab.sys,,,1
 
 [Strings]
 Provider="JPUSD"
-DeviceDescription="JP-USD Storport Virtual Adapter (LAB ONLY - NO DISK I/O)"
+DeviceDescription="JP-USD Storport Virtual Adapter (LAB ONLY - UNTESTED)"
 DiskDescription="JP-USD Storport Virtual Miniport Lab Package"
 SPSVCINST_ASSOCSERVICE=0x00000002
 SERVICE_KERNEL_DRIVER=1

@@ -31,7 +31,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_AMD64_;AMD64;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_AMD64_;AMD64;JPUSD_KERNEL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalOptions>/kernel %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
@@ -43,9 +43,12 @@
     <ClCompile Include="JPUSD.Storport.c" />
     <ClCompile Include="JPUSD.RequestEngine.c" />
     <ClCompile Include="JPUSD.Transport.c" />
+    <ClCompile Include="JPUSD.Target.c" />
+    <ClCompile Include="..\JPUSD.Driver\JPUSD.ScsiProtocol.c" />
     <ClInclude Include="JPUSD.Storport.ControlProtocol.h" />
     <ClInclude Include="JPUSD.RequestEngine.h" />
     <ClInclude Include="JPUSD.Transport.h" />
+    <ClInclude Include="JPUSD.Target.h" />
     <Inf Include="JPUSD.Storport.Lab.inf" />
     <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver' or '$(ConfigurationType)'=='DynamicLibrary'" />
   </ItemGroup>

@@ -1,6 +1,22 @@
 #pragma once
+/* Kernel builds must not pull CRT headers, so the few fixed-width names are
+ * declared from compiler types instead. */
+#ifdef JPUSD_KERNEL
+#include <ntddk.h>
+typedef unsigned char uint8_t;
+typedef unsigned short uint16_t;
+typedef unsigned int uint32_t;
+typedef unsigned long long uint64_t;
+#ifndef UINT32_MAX
+#define UINT32_MAX 0xffffffffu
+#endif
+#ifndef UINT64_MAX
+#define UINT64_MAX 0xffffffffffffffffull
+#endif
+#else
 #include <stddef.h>
 #include <stdint.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {

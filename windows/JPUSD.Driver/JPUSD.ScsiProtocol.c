@@ -1,5 +1,7 @@
 #include "JPUSD.ScsiProtocol.h"
+#ifndef JPUSD_KERNEL
 #include <limits.h>
+#endif
 
 static uint16_t ReadBe16(const uint8_t* p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);

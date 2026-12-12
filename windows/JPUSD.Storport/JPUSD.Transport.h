@@ -63,3 +63,6 @@ ULONG JpusdTransportSweepTimeouts(JPUSD_TRANSPORT *T, ULONGLONG NowTick, ULONGLO
     JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Context);
 /* Stop accepting work, and reclaim every outstanding request. A later Start bumps the generation. */
 ULONG JpusdTransportReset(JPUSD_TRANSPORT *T, JPUSD_TRANSPORT_RECLAIM Reclaim, PVOID Context);
+/* The SRB of a dispatched, still-owned request, or NULL. Call under the same lock. */
+PSCSI_REQUEST_BLOCK JpusdTransportDispatchedSrb(JPUSD_TRANSPORT *T, ULONGLONG RequestId,
+    ULONGLONG Generation, ULONG *Operation, ULONG *ByteLength);

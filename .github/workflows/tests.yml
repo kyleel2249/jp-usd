@@ -19,3 +19,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --no-deps .
       - run: python -m unittest discover -s tests -v
+  native-host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run portable native tests with sanitizers
+        run: tests/run_native_tests.sh

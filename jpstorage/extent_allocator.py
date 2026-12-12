@@ -108,8 +108,6 @@ class TransactionalExtentAllocator:
 
     def _recover_or_initialize(self) -> dict:
         committed: list[tuple[int, dict]] = []
-        for root in self.roots:
-            pass
         generations: set[int] | None = None
         for root in self.roots:
             local: set[int] = set()

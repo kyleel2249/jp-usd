@@ -24,5 +24,6 @@ typedef struct _JPUSD_STORPORT_SERVICE_RESPONSE {
     unsigned int AdapterState;
     unsigned int Capabilities;
     unsigned int Reserved;
+    unsigned long long RequestId;
     unsigned long long Generation;
 } JPUSD_STORPORT_SERVICE_RESPONSE;

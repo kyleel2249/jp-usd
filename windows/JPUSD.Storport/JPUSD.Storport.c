@@ -1,6 +1,5 @@
 #include <ntddk.h>
 #include <storport.h>
-#include <srb.h>
 
 /*
  * JP-USD Storport virtual miniport integration milestone.
@@ -24,7 +23,6 @@ typedef struct _JPUSD_ADAPTER_EXTENSION {
 
 #define JPUSD_ADAPTER_SIGNATURE 'DSUJ'
 
-sp_DRIVER_INITIALIZE DriverEntry;
 HW_INITIALIZE JpusdHwInitialize;
 HW_STARTIO JpusdHwStartIo;
 VIRTUAL_HW_FIND_ADAPTER JpusdVirtualFindAdapter;

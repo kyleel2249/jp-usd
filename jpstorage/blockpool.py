@@ -227,6 +227,9 @@ class ExtentBlockPool:
                             "VALUES(?,?,?,?, 'ACTIVE')",
                             (logical, length, member["member_id"], free_offset),
                         )
+                        created.append({"logical_start": logical, "length": length,
+                                        "member_id": member["member_id"],
+                                        "member_offset": free_offset})
                         free_offset += length
                         free_length -= length
                         logical += length

@@ -11,6 +11,8 @@ if($source -notmatch 'Microsoft\.Windows\.WDK\.x64'){throw 'The WDK x64 NuGet Pa
 if($source -notmatch 'WindowsKernelModeDriver10\.0'){throw 'The Windows kernel driver toolset is not configured.'}
 if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Driver\JPUSD.Driver.c'))){throw 'WDM foundation source is missing.'}
 if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.c'))){throw 'Storport VMiniport source is missing.'}
+if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.ControlProtocol.h'))){throw 'Storport control protocol header is missing.'}
+if(-not(Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'tests\storport_service_protocol_tests.c'))){throw 'Storport control protocol host tests are missing.'}
 $miniportSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.c') -Raw
 foreach($required in @('StorPortInitialize','STOR_FEATURE_VIRTUAL_MINIPORT','HwStartIo','HwAdapterControl','HwResetBus','HwFreeAdapterResources','HwProcessServiceRequest','HwCompleteServiceIrp','IOCTL_MINIPORT_PROCESS_SERVICE_IRP','ConfigInfo->VirtualDevice = TRUE')) {
   if($miniportSource -notmatch [regex]::Escape($required)){throw "Storport VMiniport integration contract missing: $required"}

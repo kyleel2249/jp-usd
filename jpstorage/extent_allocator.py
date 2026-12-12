@@ -169,7 +169,7 @@ class TransactionalExtentAllocator:
             if not isinstance(identity, dict):
                 raise ValueError("identity must be a JSON object")
             try:
-                identity = json.loads(json.dumps(identity, sort_keys=True))
+                identity = json.loads(json.dumps(identity, sort_keys=True, allow_nan=False))
             except (TypeError, ValueError) as exc:
                 raise ValueError("identity must contain JSON-compatible values") from exc
             if len(self._canonical(identity)) > 16384:

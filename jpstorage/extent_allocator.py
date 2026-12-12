@@ -156,7 +156,7 @@ class TransactionalExtentAllocator:
             self._state = candidate
             return json.loads(json.dumps(candidate))
 
-    def add_member(self, member_id: str, capacity_bytes: int, sector_size: int = 512) -> dict:
+    def add_member(self, member_id: str, capacity_bytes: int, sector_size: int = 512, *, identity: dict | None = None) -> dict:
         if not isinstance(member_id, str) or not member_id.strip():
             raise ValueError("member_id is required")
         if isinstance(capacity_bytes, bool) or not isinstance(capacity_bytes, int) or capacity_bytes <= 0:
@@ -165,6 +165,15 @@ class TransactionalExtentAllocator:
             raise ValueError("sector_size must be a power of two >= 512")
         if capacity_bytes % sector_size:
             raise ValueError("capacity must be sector aligned")
+        if identity is not None:
+            if not isinstance(identity, dict):
+                raise ValueError("identity must be a JSON object")
+            try:
+                identity = json.loads(json.dumps(identity, sort_keys=True, allow_nan=False))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("identity must contain JSON-compatible values") from exc
+            if len(self._canonical(identity)) > 16384:
+                raise ValueError("identity metadata exceeds 16 KiB")
         with self._lock:
             candidate = json.loads(json.dumps(self._state))
             if member_id in candidate["members"]:
@@ -172,6 +181,7 @@ class TransactionalExtentAllocator:
             candidate["generation"] += 1
             candidate["members"][member_id] = {
                 "capacity_bytes": capacity_bytes, "sector_size": sector_size, "online": True,
+                "identity": identity,
             }
             candidate["transactions"].append({"id": str(uuid.uuid4()), "operation": "member-add", "detail": {"member_id": member_id}})
             self._persist_generation(candidate)

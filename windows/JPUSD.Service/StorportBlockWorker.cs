@@ -61,8 +61,14 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
                 var attachResponse = Call(adapter, attach, HeaderBytes, HeaderBytes);
                 ValidateHeader(attachResponse, Attach);
                 var session = GetU64(attachResponse, 16);
-                if (GetU32(attachResponse, 12) != StatusOk || session == 0)
-                    throw new IOException($"Storport ATTACH rejected (status {GetU32(attachResponse, 12)}).");
+                var attachStatus = GetU32(attachResponse, 12);
+                if (attachStatus == 6 /* JPUSD_XFER_STATUS_DISABLED */)
+                {
+                    logger.LogWarning("Storport refused ATTACH because the lab data plane is disabled in this driver build. No LUN was exposed.");
+                    return;
+                }
+                if (attachStatus != StatusOk || session == 0)
+                    throw new IOException($"Storport ATTACH rejected (status {attachStatus}).");
                 logger.LogInformation("Attached lab block backend to {AdapterPath}: {CapacityBytes} bytes, {BlockSize}-byte blocks, session {Session}.",
                     adapterPath, capacity, blockSize, session);
 

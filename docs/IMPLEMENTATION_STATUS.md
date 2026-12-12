@@ -56,3 +56,21 @@ No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.
 - Still not production-complete: physical unallocated extent reservation, physical block-device backend, transactional cross-device relocation/reuse, Storport mapping integration, real Windows virtual-disk enumeration and I/O, hardware fault/power-loss validation, Driver Verifier/HLK, signed driver and Microsoft certification.
 
 - The regular-file `ExtentBlockPool` reference backend now performs SHA-256 read-back verification for member evacuation, commits each logical extent remap only after verified destination durability, records migration commits, and returns the old source range to a free-extent list for later allocation. This is still a regular-file reference implementation, not physical-drive reallocation or a production multi-device transaction.
+
+
+## Verified GPT reservation / persistent extent-map binding milestone (2026-12-12)
+- Added read-only `PhysicalExtentProvider.ps1 -Action Verify` to verify one exact JP-USD GPT partition GUID against the current disk UniqueId, current layout fingerprint, partition type, geometry and mount/system state.
+- Extended the mirrored transactional allocator to persist bounded JSON physical-member identity metadata alongside capacity and sector geometry.
+- Added `jpstorage.physical_extent_map.PhysicalExtentMap`: imports only successful provider VERIFY results, derives a stable member key from disk UniqueId + partition GUID, persists the physical identity, and commits a partition-relative extent mapping. Registration is idempotent across retry/restart.
+- Added `VerifiedPartitionBlockDevice` as a bounded I/O gate: 64 KiB maximum transfer, sector alignment, exact partition bounds, per-operation live identity/layout revalidation, exact-length read enforcement, fail-closed probe errors and writes disabled by default.
+- Added host tests for persistence/recovery, idempotent registration, invalid/mounted reservations, conflicting identities, bounded/aligned I/O, write-disabled default, identity changes, probe failures and short reads.
+- **Critical boundary:** the current I/O class is a transport contract/wrapper. No native Windows partition-handle transport is implemented yet. It does not open PhysicalDrive or a guessed partition path. The mapping result is `MAPPED_NOT_IO_READY`, with `io_enabled=false`. The optional Storport worker remains file-backed and must not attach these GPT members.
+- Pending next: implement a native Windows transport that safely obtains and locks the exact partition handle, revalidates device/partition IOCTL identity, provides bounded overlapped I/O and durable flush, and has explicit cancellation/rundown/surprise-removal semantics. Only after that may the committed map be attached to the Storport path.
+- These host tests do not establish physical Windows device correctness, data durability under power loss, or kernel safety. Driver Verifier, HLK, hardware compatibility, signing and Microsoft certification remain release gates.
+
+## Storport fail-closed publication gate (2026-12-12)
+- Added `JPUSD_ENABLE_LAB_DATA_PLANE` to the Storport miniport project with a default value of `0`.
+- In the default build, v2 ATTACH returns `JPUSD_XFER_STATUS_DISABLED`; no session or capacity is published and the miniport does not trigger a LUN rescan.
+- The optional service worker now treats this response as a terminal disabled state and stops without retrying.
+- A separate explicit MSBuild property `JPUSD_ENABLE_LAB_DATA_PLANE=1` exists only for isolated lab VM integration builds. Normal CI and installer builds leave it disabled.
+- This directly enforces the requested fail-closed behavior while physical partition transport and kernel integration remain unvalidated. It is not a claim that a Windows virtual disk is functioning.

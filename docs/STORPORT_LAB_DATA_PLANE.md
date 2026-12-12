@@ -34,3 +34,9 @@ The backend serializes writes. It writes a checksummed redo record to the WAL an
 - No Driver Verifier, HLK, surprise-removal, PnP/power, soak, physical hardware, signed driver, or Microsoft certification pass is implied.
 
 Never install the lab driver on a host containing valuable data. Validate only inside a disposable Windows VM with a dedicated test disk and recoverable snapshots.
+
+## Fail-closed adapter publication gate
+
+The Storport miniport now compiles with `JPUSD_ENABLE_LAB_DATA_PLANE=0` by default. In this default build, v2 ATTACH returns `JPUSD_XFER_STATUS_DISABLED`; it does not set capacity, create a service session, or trigger LUN publication. The service recognizes this status, logs that no LUN was exposed, and stops its lab worker rather than retrying.
+
+A deliberate lab-only build can set the MSBuild property `JPUSD_ENABLE_LAB_DATA_PLANE=1` for isolated VM integration work. This is not enabled by the normal WDK CI build or the Windows installer. Do not turn it on for production or on a host with valuable data. The gate must remain disabled until the full Windows VM attach/enumeration/read/write/flush/service-crash/restart/cancel/reset and fault-injection test suite passes and the driver has completed the release gates.

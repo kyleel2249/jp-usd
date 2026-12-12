@@ -61,6 +61,7 @@ int main(void)
         assert(transfer.RequestOperation == 1);
         assert(JPUSD_XFER_ATTACH == 16 && JPUSD_XFER_FETCH == 17);
         assert(JPUSD_XFER_COMPLETE == 18 && JPUSD_XFER_DETACH == 19);
+        assert(JPUSD_XFER_STATUS_DISABLED == 6);
     }
     return 0;
 }

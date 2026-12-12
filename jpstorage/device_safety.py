@@ -12,9 +12,10 @@ from typing import Callable
 import json
 import math
 import os
-import threading
 import time
 import uuid
+
+from .filelock import ProcessLock
 
 
 class SafetyError(RuntimeError):
@@ -157,7 +158,7 @@ class AuditChain:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
+        self._lock = ProcessLock(str(self.path) + ".lock")
 
     def verify(self) -> dict:
         with self._lock:
@@ -180,8 +181,39 @@ class AuditChain:
                 return {"valid": False, "entries": entries, "last_hash": previous}
             return {"valid": True, "entries": entries, "last_hash": previous}
 
+    def _repair_torn_tail(self) -> bool:
+        """Set aside an unterminated final record left by a crash mid-append.
+
+        Only an unparseable fragment with no newline qualifies: it was never
+        fsynced as a whole record, so no caller was told it was written. Any
+        other damage is left alone and keeps the chain failing closed.
+        """
+        if not self.path.is_file():
+            return False
+        raw = self.path.read_bytes()
+        if not raw or raw.endswith(b"\n"):
+            return False
+        cut = raw.rfind(b"\n") + 1
+        try:
+            json.loads(raw[cut:])
+        except ValueError:
+            with open(str(self.path) + ".torn", "ab") as torn:
+                torn.write(raw[cut:] + b"\n")
+                torn.flush()
+                os.fsync(torn.fileno())
+            with self.path.open("r+b") as stream:
+                stream.truncate(cut)
+                os.fsync(stream.fileno())
+            return True
+        with self.path.open("ab") as stream:
+            stream.write(b"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        return False
+
     def append(self, event: dict) -> str:
         with self._lock:
+            self._repair_torn_tail()
             status = self.verify()
             if not status["valid"]:
                 raise SafetyError("Audit chain integrity check failed; refusing to append.")

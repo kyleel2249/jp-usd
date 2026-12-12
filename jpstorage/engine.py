@@ -1,8 +1,10 @@
 from __future__ import annotations
-import hashlib, json, os, shutil, sqlite3, tempfile, threading, time, uuid
+import hashlib, json, os, shutil, sqlite3, tempfile, time, uuid
 from contextlib import contextmanager
 from pathlib import Path
 from .device_safety import AuditChain
+from .filelock import ProcessLock
+from . import __version__
 
 class StorageError(RuntimeError): pass
 class InsufficientCapacity(StorageError): pass
@@ -15,7 +17,7 @@ class StorageEngine:
     """
     def __init__(self, root):
         self.root=Path(root).resolve(); self.root.mkdir(parents=True,exist_ok=True)
-        self.db_path=self.root/"metadata.sqlite3"; self.lock=threading.RLock()
+        self.db_path=self.root/"metadata.sqlite3"; self.lock=ProcessLock(self.root/"engine.lock")
         self.audit=AuditChain(self.root/"audit.jsonl")
         self._init_db()
     @contextmanager
@@ -54,7 +56,9 @@ class StorageEngine:
         for r in rows:
             try: u=shutil.disk_usage(r["path"]); free,total,online=u.free,u.total,True
             except OSError: free,total,online=0,0,False
-            out.append({"id":r["id"],"path":r["path"],"enabled":bool(r["enabled"]),"online":online,"free_bytes":free,"total_bytes":total})
+            try: volume=os.stat(r["path"]).st_dev
+            except OSError: volume=None
+            out.append({"id":r["id"],"path":r["path"],"enabled":bool(r["enabled"]),"online":online,"free_bytes":free,"total_bytes":total,"volume_id":volume})
         return out
     def _journal(self,db,tx,phase,detail):
         db.execute("INSERT INTO journal(txid,phase,detail,created) VALUES(?,?,?,?)",(tx,phase,json.dumps(detail,sort_keys=True),time.time()))
@@ -82,7 +86,12 @@ class StorageEngine:
             candidates=[m for m in self.members() if m["enabled"] and m["online"] and m["free_bytes"]>=size]
             candidates.sort(key=lambda x:x["free_bytes"],reverse=True)
             if len(candidates)<replicas: raise InsufficientCapacity(f"Need {replicas} members with {size} bytes free.")
-            chosen=candidates[:replicas]; staged=[]
+            # Spread copies over different volumes before doubling up on one.
+            seen,first,rest=set(),[],[]
+            for m in candidates:
+                (rest if m["volume_id"] in seen else first).append(m); seen.add(m["volume_id"])
+            chosen=(first+rest)[:replicas]; staged=[]
+            volumes=len({m["volume_id"] for m in chosen})
             self.audit.append({"action":"object_put_requested","object_id":oid,"name":name,"replicas":replicas,"sha256":digest})
             try:
                 with self._db() as db:
@@ -94,7 +103,7 @@ class StorageEngine:
                     db.commit()
                 for member in chosen:
                     directory=Path(member["path"])/".jp-usd"/"objects"; directory.mkdir(parents=True,exist_ok=True)
-                    fd,tmp=tempfile.mkstemp(prefix=".txn-",dir=directory); os.close(fd)
+                    fd,tmp=tempfile.mkstemp(prefix=f".txn-{oid}-",dir=directory); os.close(fd)
                     temporary=Path(tmp); final=directory/oid
                     staged.append((member,temporary,final))
                     shutil.copyfile(src,temporary)
@@ -113,7 +122,7 @@ class StorageEngine:
                     self._journal(db,tx,"COMMITTED",{"object_id":oid,"replicas":len(staged)})
                     db.commit()
                 self.audit.append({"action":"object_committed","object_id":oid,"replicas":len(staged)})
-                return {"id":oid,"name":name,"size":size,"sha256":digest,"state":"COMMITTED","replicas":len(staged)}
+                return {"id":oid,"name":name,"size":size,"sha256":digest,"state":"COMMITTED","replicas":len(staged),"distinct_volumes":volumes}
             except Exception as exc:
                 for _,temporary,final in staged:
                     for candidate in (temporary,final):
@@ -148,7 +157,7 @@ class StorageEngine:
             return self._recover()
     def _recover(self):
         self.audit.append({"action":"recovery_started"})
-        reconciled=0
+        reconciled=0; orphans=0
         with self._db() as db:
             rows=db.execute("SELECT id,sha256,expected_replicas FROM objects WHERE state='PREPARING'").fetchall()
             prepared=db.execute("SELECT detail FROM journal WHERE phase='PREPARED' ORDER BY seq").fetchall()
@@ -165,6 +174,10 @@ class StorageEngine:
                     member=db.execute("SELECT path FROM members WHERE id=?",(member_id,)).fetchone()
                     if not member: continue
                     final=Path(member["path"])/".jp-usd"/"objects"/oid
+                    # Staging copies this object left behind; the lock means no put is running.
+                    for leftover in final.parent.glob(f".txn-{oid}-*"):
+                        try: leftover.unlink(); orphans+=1
+                        except OSError: pass
                     if self._matches(final,row["sha256"]):
                         relative=str(final.relative_to(member["path"]))
                         db.execute("INSERT OR IGNORE INTO replicas VALUES(?,?,?,?)",(oid,member_id,relative,row["sha256"]))
@@ -173,8 +186,8 @@ class StorageEngine:
                 db.execute("UPDATE objects SET state=? WHERE id=?",(state,oid))
                 self._journal(db,"recovery-"+oid,state,{"valid_replicas":good,"expected_replicas":row["expected_replicas"]})
                 reconciled+=1
-        self.audit.append({"action":"recovery_completed","objects_reconciled":reconciled})
-        return {"reconciled":reconciled}
+        self.audit.append({"action":"recovery_completed","objects_reconciled":reconciled,"staging_files_removed":orphans})
+        return {"reconciled":reconciled,"staging_files_removed":orphans}
     @classmethod
     def _matches(cls,path,digest):
         try: return cls._hash_file(path)==digest
@@ -183,6 +196,6 @@ class StorageEngine:
         return self.audit.verify()
     def status(self):
         members=self.members(); objects=self.list_objects()
-        return {"service":"JP-USD Storage Engine","version":"0.3.1","member_count":len(members),
+        return {"service":"JP-USD Storage Engine","version":__version__,"member_count":len(members),
                 "object_count":len(objects),"committed_bytes":sum(o["size"] for o in objects if o["state"]=="COMMITTED"),
                 "members":members,"objects":objects,"audit":self.audit_status()}

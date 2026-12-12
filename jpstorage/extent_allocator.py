@@ -12,10 +12,11 @@ import hashlib
 import hmac
 import json
 import os
-import threading
 import uuid
 from pathlib import Path
 from typing import Any
+
+from .filelock import ProcessLock
 
 
 class ExtentAllocatorError(RuntimeError):
@@ -49,8 +50,10 @@ class TransactionalExtentAllocator:
             raise ValueError("metadata roots must be distinct and non-nested")
         for root in self.roots:
             root.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
-        self._state = self._recover_or_initialize()
+        # The lock file sits beside the first root so it never counts as metadata.
+        self._lock = ProcessLock(self.roots[0].with_name(self.roots[0].name + ".lock"))
+        with self._lock:
+            self._state = self._recover_or_initialize()
 
     @staticmethod
     def _canonical(value: Any) -> bytes:
@@ -122,7 +125,10 @@ class TransactionalExtentAllocator:
                     local.add(generation)
             generations = local if generations is None else generations & local
         if not generations:
-            has_files = any(any(root.iterdir()) for root in self.roots)
+            # Leftovers of an interrupted first initialisation are safe to redo.
+            first = (f"snapshot-{0:020d}.json", f"commit-{0:020d}.json")
+            has_files = any(not item.name.startswith(first)
+                            for root in self.roots for item in root.iterdir())
             if has_files:
                 raise MetadataQuorumError("no common committed metadata generation; refusing to guess")
             initial = {"generation": 0, "members": {}, "extents": [], "transactions": []}
@@ -136,6 +142,7 @@ class TransactionalExtentAllocator:
 
     def _persist_generation(self, state: dict) -> None:
         generation = state["generation"]
+        del state["transactions"][:-1000]
         snapshot = self._envelope(state)
         commit = self._envelope({"generation": generation})
         # Stage both snapshots first; no commit marker means recovery ignores it.
@@ -144,9 +151,26 @@ class TransactionalExtentAllocator:
         # A generation is accepted only after both independent markers exist.
         for root in self.roots:
             self._atomic_write(self._commit_path(root, generation), commit)
+        self._prune(generation)
+
+    def _prune(self, newest: int) -> None:
+        """Keep the last three generations; recovery needs at most the previous one."""
+        for root in self.roots:
+            for kind in ("commit", "snapshot"):  # markers go first, so no marker dangles
+                for path in root.glob(f"{kind}-*.json"):
+                    try:
+                        if int(path.stem.split("-")[1]) < newest - 2:
+                            path.unlink()
+                    except (IndexError, ValueError, OSError):
+                        continue
+
+    def _refresh(self) -> None:
+        """Pick up generations committed by other processes. Caller holds the lock."""
+        self._state = self._recover_or_initialize()
 
     def _mutate(self, operation: str, detail: dict) -> dict:
         with self._lock:
+            self._refresh()
             candidate = json.loads(json.dumps(self._state))
             candidate["generation"] += 1
             candidate["transactions"].append({
@@ -175,6 +199,7 @@ class TransactionalExtentAllocator:
             if len(self._canonical(identity)) > 16384:
                 raise ValueError("identity metadata exceeds 16 KiB")
         with self._lock:
+            self._refresh()
             candidate = json.loads(json.dumps(self._state))
             if member_id in candidate["members"]:
                 raise ExtentAllocatorError("member identity already exists")
@@ -192,6 +217,7 @@ class TransactionalExtentAllocator:
         if any(isinstance(x, bool) or not isinstance(x, int) for x in (offset, length)) or offset < 0 or length <= 0:
             raise ValueError("offset and positive length must be integers")
         with self._lock:
+            self._refresh()
             member = self._state["members"].get(member_id)
             if member is None or not member["online"]:
                 raise ExtentAllocatorError("unknown or offline member")
@@ -215,6 +241,7 @@ class TransactionalExtentAllocator:
 
     def release(self, reservation_id: str) -> dict:
         with self._lock:
+            self._refresh()
             candidate = json.loads(json.dumps(self._state))
             match = next((e for e in candidate["extents"] if e["reservation_id"] == reservation_id), None)
             if match is None:
@@ -228,4 +255,5 @@ class TransactionalExtentAllocator:
 
     def status(self) -> dict:
         with self._lock:
+            self._refresh()
             return json.loads(json.dumps(self._state))

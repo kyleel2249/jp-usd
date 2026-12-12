@@ -6,11 +6,11 @@ disk can never observe another disk's old data.
 from __future__ import annotations
 
 import sqlite3
-import threading
 import uuid
 from contextlib import contextmanager
 
 from .array import ArrayError, RedundantArray
+from .filelock import ProcessLock
 
 
 class VirtualDiskManager:
@@ -18,7 +18,7 @@ class VirtualDiskManager:
         self.array = array
         self.db_path = array.root / "vdisks.sqlite3"
         self.unit = max(array.chunk, 1 << 20)
-        self._lock = threading.RLock()
+        self._lock = ProcessLock(array.root / "vdisks.lock")
         with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS disks(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
@@ -27,7 +27,8 @@ class VirtualDiskManager:
                     ordinal INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'used',
                     UNIQUE(disk,ordinal));
             """)
-        self._finish_releases()
+        with self._lock:
+            self._finish_releases()
 
     @contextmanager
     def _db(self):

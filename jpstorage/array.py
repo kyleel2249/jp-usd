@@ -17,11 +17,12 @@ import json
 import os
 import sqlite3
 import struct
-import threading
 import uuid
 import zlib
 from contextlib import contextmanager
 from pathlib import Path
+
+from .filelock import ProcessLock
 
 HEADER_BYTES = 4096
 MAGIC = "JPUSD-ARRAY-MEMBER-1"
@@ -101,6 +102,14 @@ def _solve_row(data: list, p: bytes | None, q: bytes | None, chunk: int) -> list
     return data
 
 
+def _same_file(first: Path, second: Path) -> bool:
+    """True for two names of one file (hard links), which cannot fail independently."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
 def _fsync_path(path: Path) -> None:
     fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
     try:
@@ -115,7 +124,7 @@ class RedundantArray:
         self.db_path = self.root / "array.sqlite3"
         if not self.db_path.is_file():
             raise ArrayError("No array exists here; use RedundantArray.create().")
-        self._lock = threading.RLock()
+        self._lock = ProcessLock(self.root / "array.lock")
         with self._db() as db:
             meta = dict(db.execute("SELECT key,value FROM meta").fetchall())
         if meta.get("schema") != "1":
@@ -150,8 +159,9 @@ class RedundantArray:
         paths = [Path(m).resolve() for m in members]
         if len(paths) < LEVELS[level][0]:
             raise ValueError(f"{level} requires at least {LEVELS[level][0]} members")
-        if len(set(paths)) != len(paths):
-            raise ValueError("member paths must be unique")
+        if len(set(paths)) != len(paths) or any(
+                _same_file(a, b) for i, a in enumerate(paths) for b in paths[i + 1:]):
+            raise ValueError("member paths must be unique files")
         root = Path(root).resolve()
         root.mkdir(parents=True, exist_ok=True)
         if (root / "array.sqlite3").exists():
@@ -360,6 +370,18 @@ class RedundantArray:
                 length = struct.unpack_from("<I", payload)[0]
                 targets = json.loads(payload[4:4 + length])
                 members = self.members()
+                if self.level not in ("span", "stripe"):
+                    # Retiring the entry marks every member that misses it stale. If that
+                    # would leave too few good ones (typically disks not attached yet after
+                    # a restart), keep the entry and change nothing.
+                    absent = {s for s, _ in targets
+                              if not (members[s]["online"] and members[s]["present"])}
+                    newly_lost = any(members[s]["state"] == "ok" for s in absent)
+                    good = sum(1 for m in members if m["slot"] not in absent
+                               and m["online"] and m["present"] and m["state"] == "ok")
+                    needed = 1 if self.level == "mirror" else len(members) - LEVELS[self.level][1]
+                    if newly_lost and good < needed:
+                        return {"replayed": replayed, "pending": True}
                 offset, applied, missed = 4 + length, [], set()
                 for slot, row in targets:
                     data = payload[offset:offset + self.chunk]
@@ -398,6 +420,8 @@ class RedundantArray:
 
     def read(self, offset: int, length: int) -> bytes:
         with self._lock:
+            if self.level not in ("span", "stripe") and self.recover()["pending"]:
+                raise ArrayDegradedError("A journalled write is waiting for missing members.")
             members = self.members()
             self._check_io(offset, length, self.chunk_count(members) * self.chunk)
             out = bytearray()
@@ -512,7 +536,7 @@ class RedundantArray:
             rows = self._check_blank(path, self.chunk)
             members = self.members()
             slot, member_uuid = len(members), str(uuid.uuid4())
-            if str(path) in {m["path"] for m in members}:
+            if any(str(path) == m["path"] or _same_file(path, Path(m["path"])) for m in members):
                 raise ArrayError("Path is already a member.")
             self._write_header(path, self.uuid, member_uuid, slot)
             with self._db() as db:
@@ -528,7 +552,7 @@ class RedundantArray:
             members = self.members()
             if not 0 <= slot < len(members):
                 raise KeyError(slot)
-            if str(path) in {m["path"] for m in members}:
+            if any(str(path) == m["path"] or _same_file(path, Path(m["path"])) for m in members):
                 raise ArrayError("Replacement is already a member of this array.")
             required = members[slot]["rows"]
             if self._check_blank(path, self.chunk) < required:

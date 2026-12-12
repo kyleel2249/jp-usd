@@ -3,21 +3,25 @@
 This module exercises virtual-LBA mapping and block I/O semantics against regular
 backing files. It is NOT a physical-disk allocator, kernel driver, or production
 Storport backend. Physical members must never be passed here as raw device paths.
-A multi-extent write checks every target member before writing, and is durable per
-member segment, but is not atomic: an I/O failure part-way through can leave
-earlier segments written.
+A write is durable and crash-atomic: one that spans several extents is recorded in
+a pool-level redo journal first, and a part-finished write is completed from that
+journal before any overlapping I/O. The caller of a failed write must treat its
+range as indeterminate until a read succeeds. Pools are spanned only: there is no
+redundancy, so losing a member loses the data on it.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
-import threading
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable
 
-from .block_backend import DurableFileBlockDevice
+from .block_backend import BlockDeviceError, DurableFileBlockDevice
+from .filelock import ProcessLock
 
 
 class BlockPoolError(RuntimeError):
@@ -38,16 +42,26 @@ class ExtentBlockPool:
 
     SCHEMA_VERSION = 1
 
-    def __init__(self, metadata_root: str | os.PathLike[str], *, extent_bytes: int = 4 * 1024 * 1024):
+    def __init__(self, metadata_root: str | os.PathLike[str], *, extent_bytes: int = 4 * 1024 * 1024,
+                 journal_retention: int = 10_000):
+        if journal_retention < 1:
+            raise ValueError("journal_retention must be at least 1")
+        self.journal_retention = journal_retention
         if extent_bytes <= 0 or extent_bytes % 512:
             raise ValueError("extent_bytes must be a positive multiple of 512")
         self.root = Path(metadata_root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "block-pool.sqlite3"
         self.extent_bytes = extent_bytes
-        self._lock = threading.RLock()
+        self.write_journal = self.root / "pool-write.journal"
+        self._lock = ProcessLock(self.root / "block-pool.lock")
         self._devices: dict[str, DurableFileBlockDevice] = {}
-        self._initialize()
+        with self._lock:
+            self._initialize()
+            try:
+                self._replay()
+            except (BlockPoolError, BlockDeviceError):
+                pass  # stays pending so check() works; affected I/O keeps failing closed
 
     def _connect(self):
         db = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)
@@ -108,6 +122,8 @@ class ExtentBlockPool:
                            (str(self.SCHEMA_VERSION),))
             elif int(row["value"]) != self.SCHEMA_VERSION:
                 raise BlockPoolError("Unsupported block-pool metadata schema version.")
+            db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('pool_id',?)", (str(uuid.uuid4()),))
+            self.pool_id = db.execute("SELECT value FROM metadata WHERE key='pool_id'").fetchone()["value"]
 
     @staticmethod
     def create_member_image(path: str | os.PathLike[str], capacity_bytes: int) -> Path:
@@ -162,19 +178,36 @@ class ExtentBlockPool:
             raise BlockPoolError("Backing file size must be positive and sector aligned.")
         if size % self.extent_bytes or self.extent_bytes % sector_size:
             raise BlockPoolError("Backing capacity and extent size must align to the member sector size.")
-        device = DurableFileBlockDevice(path, size, sector_size)
-        with self._lock, self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            current = db.execute("SELECT COALESCE(MAX(sector_size),512) AS n FROM members").fetchone()["n"]
-            if sector_size > current and db.execute("SELECT 1 FROM extents LIMIT 1").fetchone():
+        with self._lock:
+            for member in self.members():
+                if os.path.exists(member["path"]) and os.path.samefile(member["path"], path):
+                    raise BlockPoolError(f"That file is already registered as member {member['member_id']}.")
+            fixed = self._fixed_sector_size()
+            if fixed is not None and sector_size > fixed:
                 raise BlockPoolError(
-                    "Adding this member would change the sector size of an allocated virtual disk.")
-            db.execute(
-                "INSERT INTO members(member_id,path,capacity_bytes,sector_size,next_offset,online) "
-                "VALUES(?,?,?,?,0,1)",
-                (member_id, str(path), size, sector_size),
-            )
-            db.commit()
+                    f"The virtual disk already uses {fixed}-byte sectors; a {sector_size}-byte "
+                    "member would change its geometry."
+                )
+            # New capacity must read as zeros, so a member may not bring old data.
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1 << 20), b""):
+                    if block.count(0) != len(block):
+                        raise BlockPoolError("Refusing a member that already contains data.")
+            claimed = self._claim(path)
+            try:
+                device = DurableFileBlockDevice(path, size, sector_size)
+                with self._db() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute(
+                        "INSERT INTO members(member_id,path,capacity_bytes,sector_size,next_offset,online) "
+                        "VALUES(?,?,?,?,0,1)",
+                        (member_id, str(path), size, sector_size),
+                    )
+                    db.commit()
+            except BaseException:
+                if claimed:
+                    self._claim_path(path).unlink(missing_ok=True)
+                raise
             self._devices[member_id] = device
         return {"member_id": member_id, "capacity_bytes": size, "sector_size": sector_size,
                 "backend": "regular-file-reference"}
@@ -191,10 +224,7 @@ class ExtentBlockPool:
             logical = db.execute(
                 "SELECT COALESCE(MAX(logical_start + length),0) AS end FROM extents WHERE state='ACTIVE'"
             ).fetchone()["end"]
-            sector_row = db.execute(
-                "SELECT COALESCE(MAX(sector_size),512) AS n FROM members"
-            ).fetchone()
-            logical_sector = int(sector_row["n"])
+            logical_sector = self._logical_sector_size()
             # Use the largest member sector as the virtual device's alignment.
             # The previous 2**63-1 sentinel was not sector aligned and caused
             # every default allocation to fail before creating its first extent.
@@ -210,8 +240,11 @@ class ExtentBlockPool:
                 )
             added = 0
             created = []
-            members = db.execute("SELECT * FROM members WHERE online=1 ORDER BY member_id").fetchall()
+            members = db.execute(
+                "SELECT * FROM members WHERE online=1 ORDER BY member_id").fetchall()
             for member in members:
+                if not Path(member["path"]).is_file():
+                    continue
                 # Reuse verified, evacuated ranges before extending the member's
                 # append-only high-water mark.
                 free_rows = db.execute(
@@ -222,6 +255,7 @@ class ExtentBlockPool:
                     free_offset, free_length = free_row["member_offset"], free_row["length"]
                     while free_length >= self.extent_bytes and remaining >= self.extent_bytes:
                         length = self.extent_bytes
+                        self._scrub(member["member_id"], free_offset, length)
                         db.execute(
                             "INSERT INTO extents(logical_start,length,member_id,member_offset,state) "
                             "VALUES(?,?,?,?, 'ACTIVE')",
@@ -244,6 +278,7 @@ class ExtentBlockPool:
                 offset = member["next_offset"]
                 while free >= self.extent_bytes and remaining >= self.extent_bytes:
                     length = self.extent_bytes
+                    self._scrub(member["member_id"], offset, length)
                     db.execute(
                         "INSERT INTO extents(logical_start,length,member_id,member_offset,state) "
                         "VALUES(?,?,?,?, 'ACTIVE')",
@@ -259,6 +294,9 @@ class ExtentBlockPool:
                     added += length
                     free -= length
                     remaining -= length
+            if added:
+                db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('logical_sector_size',?)",
+                           (str(logical_sector),))
             db.commit()
         return {"allocated_bytes": added, "virtual_capacity_bytes": logical, "extents": created}
 
@@ -266,7 +304,14 @@ class ExtentBlockPool:
         with self._db() as db:
             total = db.execute("SELECT COALESCE(SUM(length),0) AS n FROM extents WHERE state='ACTIVE'").fetchone()["n"]
             count = db.execute("SELECT COUNT(*) AS n FROM extents WHERE state='ACTIVE'").fetchone()["n"]
-        return {"capacity_bytes": total, "extent_count": count, "redundancy": "none",
+        with self._db() as db:
+            ranges = [r["length"] for r in db.execute(
+                "SELECT f.length FROM free_extents f JOIN members m ON m.member_id=f.member_id "
+                "WHERE m.online=1").fetchall()]
+            ranges += [r["n"] for r in db.execute(
+                "SELECT capacity_bytes-next_offset AS n FROM members WHERE online=1").fetchall()]
+        return {"capacity_bytes": total, "extent_count": count, "free_bytes": sum(ranges),
+                "largest_free_range_bytes": max(ranges, default=0), "redundancy": "none",
                 "fault_tolerance": "none"}
 
     def _segments(self, offset: int, length: int) -> Iterable[tuple[sqlite3.Row, int, int]]:
@@ -308,7 +353,20 @@ class ExtentBlockPool:
         self._devices[member_id] = device
         return device
 
+    def _fixed_sector_size(self) -> int | None:
+        with self._db() as db:
+            row = db.execute("SELECT value FROM metadata WHERE key='logical_sector_size'").fetchone()
+            if row is None and db.execute("SELECT 1 FROM extents LIMIT 1").fetchone():
+                # Pools created before this key existed: pin the size they use now.
+                row = db.execute("SELECT MAX(sector_size) AS value FROM members").fetchone()
+                db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('logical_sector_size',?)",
+                           (str(row["value"]),))
+        return int(row["value"]) if row else None
+
     def _logical_sector_size(self) -> int:
+        fixed = self._fixed_sector_size()
+        if fixed is not None:
+            return fixed
         with self._db() as db:
             row = db.execute("SELECT COALESCE(MAX(sector_size),512) AS n FROM members").fetchone()
         return int(row["n"])
@@ -319,7 +377,9 @@ class ExtentBlockPool:
             raise ValueError(f"I/O offset and length must be non-negative and {sector}-byte aligned")
         if length == 0:
             return
-        cap = self.capacity()["capacity_bytes"]
+        with self._db() as db:
+            cap = db.execute("SELECT COALESCE(SUM(length),0) AS n FROM extents "
+                             "WHERE state='ACTIVE'").fetchone()["n"]
         if offset + length > cap:
             raise BlockPoolError("I/O exceeds the current virtual capacity.")
 
@@ -327,15 +387,19 @@ class ExtentBlockPool:
         self._validate_io(offset, length)
         chunks = []
         with self._lock:
+            try:
+                self._replay()
+            except MemberOffline:
+                start, end = self._pending_range()
+                if offset < end and start < offset + length:
+                    raise
             for extent, physical, count in self._segments(offset, length):
                 data = self._device_for(extent["member_id"]).read(physical, count)
                 if len(data) != count:
                     raise BlockPoolError("Short read from backing member.")
                 chunks.append(data)
             result = b"".join(chunks)
-            with self._db() as db:
-                db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
-                           "VALUES('READ',?,?,'COMPLETED')", (offset, length))
+            self._record("READ", offset, length, "COMPLETED")
             return result
 
     def write(self, offset: int, data: bytes) -> None:
@@ -344,28 +408,27 @@ class ExtentBlockPool:
         payload = memoryview(data)
         self._validate_io(offset, len(payload))
         with self._lock:
+            self._replay()
             # Resolve every segment and device first, so an offline or missing
             # member is reported before any byte has been written.
             targets = [(self._device_for(extent["member_id"]), physical, count)
                        for extent, physical, count in self._segments(offset, len(payload))]
-            cursor = 0
-            for device, physical, count in targets:
-                device.write(physical, payload[cursor:cursor + count])
-                cursor += count
-            with self._db() as db:
-                db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
-                           "VALUES('WRITE',?,?,'DURABLE')", (offset, len(payload)))
+            # One segment is already atomic through the member's own WAL.
+            if len(targets) > 1:
+                self._journal(offset, bytes(payload))
+            self._apply(targets, payload)
+            self._drop_journal()
+            self._record("WRITE", offset, len(payload), "DURABLE")
 
     def flush(self) -> None:
         """Flush every online member; success means each backing file fsync completed."""
         with self._lock:
+            self._replay()
             for member in self.members():
                 if not member["online"]:
                     raise MemberOffline(f"Member {member['member_id']} is offline.")
                 self._device_for(member["member_id"]).flush()
-            with self._db() as db:
-                db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
-                           "VALUES('FLUSH',0,0,'DURABLE')")
+            self._record("FLUSH", 0, 0, "DURABLE")
 
     def set_member_online(self, member_id: str, online: bool) -> None:
         with self._lock, self._db() as db:
@@ -383,6 +446,7 @@ class ExtentBlockPool:
         """
         moved = 0
         with self._lock:
+            self._replay()
             members = {m["member_id"]: m for m in self.members()}
             if member_id not in members:
                 raise KeyError(member_id)
@@ -391,7 +455,7 @@ class ExtentBlockPool:
             mine = [e for e in self.mapping() if e["member_id"] == member_id]
             free_elsewhere = 0
             for m in members.values():
-                if m["online"] and m["member_id"] != member_id:
+                if m["online"] and m["member_id"] != member_id and Path(m["path"]).is_file():
                     free_elsewhere += m["capacity_bytes"] - m["next_offset"]
                     with self._db() as db:
                         row = db.execute("SELECT COALESCE(SUM(length),0) AS n FROM free_extents WHERE member_id=?",
@@ -412,6 +476,7 @@ class ExtentBlockPool:
                         "SELECT * FROM members WHERE online=1 AND member_id<>? ORDER BY member_id",
                         (member_id,)
                     ).fetchall()
+                    candidates = [c for c in candidates if Path(c["path"]).is_file()]
                     target = None
                     target_offset = None
                     for candidate in candidates:
@@ -464,14 +529,21 @@ class ExtentBlockPool:
 
     def remove_member(self, member_id: str) -> None:
         """Deregister an empty member. The backing file is left untouched."""
-        with self._lock, self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM extents WHERE member_id=?", (member_id,)).fetchone():
-                raise BlockPoolError("Evacuate the member before removing it.")
-            if db.execute("DELETE FROM members WHERE member_id=?", (member_id,)).rowcount != 1:
-                raise KeyError(member_id)
-            db.commit()
+        with self._lock:
+            self._replay()
+            with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                member = db.execute("SELECT path FROM members WHERE member_id=?", (member_id,)).fetchone()
+                if member is None:
+                    raise KeyError(member_id)
+                if db.execute("SELECT 1 FROM extents WHERE member_id=?", (member_id,)).fetchone():
+                    raise BlockPoolError("Evacuate the member before removing it.")
+                db.execute("DELETE FROM members WHERE member_id=?", (member_id,))
+                db.commit()
             self._devices.pop(member_id, None)
+            marker = self._claim_path(Path(member["path"]))
+            if marker.is_file() and marker.read_text(encoding="ascii").strip() == self.pool_id:
+                marker.unlink()
 
     def mapping(self) -> list[dict]:
         with self._db() as db:
@@ -480,3 +552,147 @@ class ExtentBlockPool:
                 "ORDER BY logical_start"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # -- pool-level redo journal --------------------------------------------
+    def _record(self, operation: str, offset: int, length: int, status: str):
+        with self._db() as db:
+            last = db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
+                              "VALUES(?,?,?,?)", (operation, offset, length, status)).lastrowid
+            db.execute("DELETE FROM io_journal WHERE sequence<=?", (last - self.journal_retention,))
+
+    def _journal(self, offset: int, payload: bytes):
+        header = json.dumps({"offset": offset, "length": len(payload),
+                             "sha256": hashlib.sha256(payload).hexdigest()}).encode("ascii")
+        temporary = self.write_journal.with_suffix(".tmp")
+        with temporary.open("wb") as stream:
+            stream.write(header + b"\n" + payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, self.write_journal)
+        DurableFileBlockDevice._sync_directory(self.root)
+
+    def _load_journal(self) -> tuple[int, bytes] | None:
+        if not self.write_journal.exists():
+            return None
+        header, _, payload = self.write_journal.read_bytes().partition(b"\n")
+        try:
+            record = json.loads(header)
+            intact = (record["length"] == len(payload)
+                      and record["sha256"] == hashlib.sha256(payload).hexdigest()
+                      and isinstance(record["offset"], int))
+        except (ValueError, KeyError, TypeError):
+            intact = False
+        if not intact:
+            raise BlockPoolError("Pool write journal is corrupt; refusing I/O.")
+        return record["offset"], payload
+
+    def _pending_range(self) -> tuple[int, int]:
+        offset, payload = self._load_journal()
+        return offset, offset + len(payload)
+
+    def _drop_journal(self):
+        if self.write_journal.exists():
+            self.write_journal.unlink()
+            DurableFileBlockDevice._sync_directory(self.root)
+
+    @staticmethod
+    def _apply(targets, payload):
+        cursor = 0
+        for device, physical, count in targets:
+            device.write(physical, payload[cursor:cursor + count])
+            cursor += count
+
+    def _replay(self):
+        """Finish an interrupted multi-extent write. Caller holds the pool lock."""
+        record = self._load_journal()
+        if record is None:
+            return
+        offset, payload = record
+        targets = [(self._device_for(extent["member_id"]), physical, count)
+                   for extent, physical, count in self._segments(offset, len(payload))]
+        self._apply(targets, payload)
+        self._drop_journal()
+
+    # -- member ownership and free space -------------------------------------
+    @staticmethod
+    def _claim_path(path: Path) -> Path:
+        return path.with_name(path.name + ".jpusd-owner")
+
+    def _claim(self, path: Path) -> bool:
+        """Mark a backing file as owned by this pool. True if newly claimed."""
+        marker = self._claim_path(path)
+        try:
+            with marker.open("x", encoding="ascii") as stream:
+                stream.write(self.pool_id)
+                stream.flush()
+                os.fsync(stream.fileno())
+            return True
+        except FileExistsError:
+            if marker.read_text(encoding="ascii").strip() != self.pool_id:
+                raise BlockPoolError(
+                    f"{path.name} is claimed by another pool. If that pool is gone, delete "
+                    f"{marker.name} after confirming the data is not needed."
+                )
+            return False
+
+    def _scrub(self, member_id: str, offset: int, length: int):
+        """Zero a reused range so new capacity never exposes earlier data."""
+        device = self._device_for(member_id)
+        for start in range(offset, offset + length, 1024 * 1024):
+            count = min(1024 * 1024, offset + length - start)
+            if device.read(start, count).count(0) != count:
+                device.write(start, bytes(count))
+
+    # -- lifecycle -----------------------------------------------------------
+    def shrink(self, capacity_bytes: int, *, discard_data: bool = False) -> dict:
+        """Release whole extents from the end of the virtual disk."""
+        with self._lock:
+            self._replay()
+            with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute("SELECT COALESCE(MAX(logical_start+length),0) AS n FROM extents").fetchone()["n"]
+                boundary = capacity_bytes == 0 or db.execute(
+                    "SELECT 1 FROM extents WHERE logical_start+length=?", (capacity_bytes,)).fetchone()
+                if not boundary or capacity_bytes >= current:
+                    raise BlockPoolError("New capacity must be a smaller size that ends on an extent boundary.")
+                if not discard_data:
+                    raise BlockPoolError("Shrinking destroys data past the new size; pass discard_data=True.")
+                db.execute("INSERT INTO free_extents(member_id,member_offset,length) "
+                           "SELECT member_id,member_offset,length FROM extents WHERE logical_start>=?",
+                           (capacity_bytes,))
+                db.execute("DELETE FROM extents WHERE logical_start>=?", (capacity_bytes,))
+                db.commit()
+        return {"capacity_bytes": capacity_bytes, "released_bytes": current - capacity_bytes}
+
+    def check(self) -> dict:
+        """Read-only consistency check of the mapping and its backing files."""
+        problems = []
+        with self._lock, self._db() as db:
+            members = db.execute("SELECT * FROM members ORDER BY member_id").fetchall()
+            for member in members:
+                path = Path(member["path"])
+                if not path.is_file():
+                    problems.append(f"member {member['member_id']}: backing file is missing")
+                elif path.stat().st_size != member["capacity_bytes"]:
+                    problems.append(f"member {member['member_id']}: backing file size changed")
+                if not member["online"]:
+                    problems.append(f"member {member['member_id']}: offline")
+                end = 0
+                ranges = db.execute(
+                    "SELECT member_offset,length FROM extents WHERE member_id=? UNION ALL "
+                    "SELECT member_offset,length FROM free_extents WHERE member_id=? ORDER BY member_offset",
+                    (member["member_id"], member["member_id"])).fetchall()
+                for extent in ranges:
+                    if extent["member_offset"] < end:
+                        problems.append(f"member {member['member_id']}: overlapping ranges at {extent['member_offset']}")
+                    end = extent["member_offset"] + extent["length"]
+                    if end > member["capacity_bytes"]:
+                        problems.append(f"member {member['member_id']}: range beyond capacity")
+            cursor = 0
+            for extent in db.execute("SELECT * FROM extents ORDER BY logical_start").fetchall():
+                if extent["logical_start"] != cursor:
+                    problems.append(f"virtual address gap or overlap at {cursor}")
+                cursor = extent["logical_start"] + extent["length"]
+        if self.write_journal.exists():
+            problems.append("an interrupted write is waiting to be replayed")
+        return {"healthy": not problems, "problems": problems}

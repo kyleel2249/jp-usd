@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
-      - name: Verify WDK project and build prerequisites
+      - name: Initialize MSVC developer environment\n        uses: ilammy/msvc-dev-cmd@v1\n      - name: Compile and run portable SCSI CDB protocol tests\n        shell: powershell\n        run: |\n          New-Item -ItemType Directory -Force artifacts/scsi-tests | Out-Null\n          cl.exe /nologo /W4 /WX /TC /I windows/JPUSD.Driver tests/scsi_protocol_tests.c windows/JPUSD.Driver/JPUSD.ScsiProtocol.c /Fe:artifacts/scsi-tests/scsi_protocol_tests.exe\n          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol test compilation failed.' }\n          & artifacts/scsi-tests/scsi_protocol_tests.exe\n          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol regression tests failed.' }\n      - name: Verify WDK project and build prerequisites
         shell: powershell
         run: .\windows\Test-WdkEnvironment.ps1
       - name: Restore NuGet WDK and build x64 WDM foundation

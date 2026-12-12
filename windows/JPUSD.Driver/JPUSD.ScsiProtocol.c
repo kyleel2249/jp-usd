@@ -60,7 +60,7 @@ JPUSD_SCSI_PARSE_STATUS JpusdScsiParseCdb(
         return SetNoData(request, JpusdScsiInquiry);
     case 0x25: /* READ CAPACITY(10) */
         if (length < 10) return JpusdScsiParseBadLength;
-        if (cdb[1] != 0 || cdb[6] != 0 || cdb[7] != 0 || cdb[8] != 0)
+        if (cdb[1] != 0 || cdb[2] != 0 || cdb[3] != 0 || cdb[4] != 0 ||\n            cdb[5] != 0 || cdb[6] != 0 || cdb[7] != 0 || cdb[8] != 0)
             return JpusdScsiParseInvalidField;
         return SetNoData(request, JpusdScsiReadCapacity10);
     case 0x9E: /* SERVICE ACTION IN(16), READ CAPACITY(16) */
@@ -74,7 +74,7 @@ JPUSD_SCSI_PARSE_STATUS JpusdScsiParseCdb(
         uint64_t lba;
         uint32_t blocks;
         if (length < 10) return JpusdScsiParseBadLength;
-        if ((cdb[1] & 0xE0) != 0 || cdb[6] != 0 || (cdb[9] & 0xFE) != 0)
+        if (cdb[1] != 0 || cdb[6] != 0 || cdb[9] != 0)
             return JpusdScsiParseInvalidField;
         lba = ReadBe32(cdb + 2);
         blocks = ReadBe16(cdb + 7);
@@ -86,7 +86,7 @@ JPUSD_SCSI_PARSE_STATUS JpusdScsiParseCdb(
         uint64_t lba;
         uint32_t blocks;
         if (length < 16) return JpusdScsiParseBadLength;
-        if ((cdb[1] & 0xE0) != 0 || cdb[14] != 0 || (cdb[15] & 0xFE) != 0)
+        if (cdb[1] != 0 || cdb[14] != 0 || cdb[15] != 0)
             return JpusdScsiParseInvalidField;
         lba = ReadBe64(cdb + 2);
         blocks = ReadBe32(cdb + 10);

@@ -1,0 +1,46 @@
+name: CodeQL Windows driver analysis
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/JPUSD.Storport/**'
+      - 'windows/JPUSD.Driver/**'
+      - 'windows/Build-Wdk.ps1'
+      - '.github/codeql/**'
+      - '.github/workflows/codeql-driver.yml'
+  pull_request:
+    paths:
+      - 'windows/JPUSD.Storport/**'
+      - 'windows/JPUSD.Driver/**'
+      - 'windows/Build-Wdk.ps1'
+      - '.github/codeql/**'
+      - '.github/workflows/codeql-driver.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+jobs:
+  analyze:
+    name: CodeQL driver source analysis
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add x64 MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Initialize CodeQL for C/C++
+        uses: github/codeql-action/init@v3
+        with:
+          languages: cpp
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+      - name: Build WDM and Storport driver sources under CodeQL tracing
+        shell: powershell
+        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
+      - name: Analyze and upload SARIF
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:cpp

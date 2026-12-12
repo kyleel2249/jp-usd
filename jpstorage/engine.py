@@ -1,5 +1,6 @@
 from __future__ import annotations
 import hashlib, json, os, shutil, sqlite3, tempfile, threading, time, uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 class StorageError(RuntimeError): pass
@@ -11,10 +12,15 @@ class StorageEngine:
     def __init__(self, root):
         self.root=Path(root).resolve(); self.root.mkdir(parents=True,exist_ok=True)
         self.db_path=self.root/"metadata.sqlite3"; self.lock=threading.RLock(); self._init_db()
+    @contextmanager
     def _db(self):
         db=sqlite3.connect(self.db_path,timeout=30,isolation_level=None); db.row_factory=sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL"); db.execute("PRAGMA synchronous=FULL")
-        db.execute("PRAGMA foreign_keys=ON"); return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL"); db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA foreign_keys=ON")
+            yield db
+        finally:
+            db.close()
     def _init_db(self):
         with self._db() as db:
             db.executescript("""
@@ -61,7 +67,7 @@ class StorageEngine:
                     d=Path(m["path"])/".jp-usd"/"objects"; d.mkdir(parents=True,exist_ok=True)
                     fd,tmp=tempfile.mkstemp(prefix=".txn-",dir=d); os.close(fd); temp=Path(tmp)
                     shutil.copyfile(src,temp)
-                    with temp.open("rb") as f: os.fsync(f.fileno())
+                    with temp.open("r+b") as f: f.flush(); os.fsync(f.fileno())
                     if hashlib.sha256(temp.read_bytes()).hexdigest()!=digest: raise IntegrityError("Staged checksum mismatch.")
                     staged.append((m,temp,d/oid))
                 for m,temp,final in staged:

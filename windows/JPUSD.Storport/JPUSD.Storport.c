@@ -147,19 +147,28 @@ static VOID JpusdTimerRoutine(PVOID DeviceExtension, PVOID Context);
 static VOID
 JpusdScheduleTimer(PJPUSD_ADAPTER_EXTENSION Extension)
 {
-    if (Extension != NULL && Extension->TimerHandle != NULL) {
+    STOR_LOCK_HANDLE lockHandle;
+    if (Extension == NULL) return;
+    JpusdAcquireLock(Extension, &lockHandle);
+    if (Extension->TimerHandle != NULL &&
+        InterlockedCompareExchange(&Extension->LifecycleState, 0, 0) == JPUSD_ADAPTER_STATE_RUNNING) {
         (VOID)StorPortRequestTimer(Extension, Extension->TimerHandle,
             JpusdTimerRoutine, NULL, 1000000ULL, 0);
     }
+    JpusdReleaseLock(Extension, &lockHandle);
 }
 
 static VOID
 JpusdCancelTimer(PJPUSD_ADAPTER_EXTENSION Extension)
 {
-    if (Extension != NULL && Extension->TimerHandle != NULL) {
+    STOR_LOCK_HANDLE lockHandle;
+    if (Extension == NULL) return;
+    JpusdAcquireLock(Extension, &lockHandle);
+    if (Extension->TimerHandle != NULL) {
         (VOID)StorPortRequestTimer(Extension, Extension->TimerHandle,
             JpusdTimerRoutine, NULL, 0, 0);
     }
+    JpusdReleaseLock(Extension, &lockHandle);
 }
 
 _Use_decl_annotations_
@@ -579,19 +588,19 @@ JpusdHwAdapterControl(
     {
         JPUSD_DONE_LIST done;
         STOR_LOCK_HANDLE lockHandle;
-        done.Count = 0;
+        InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_STOPPED);
         JpusdCancelTimer(extension);
+        done.Count = 0;
         JpusdAcquireLock(extension, &lockHandle);
         JpusdDetachLocked(extension, &done);
         JpusdReleaseLock(extension, &lockHandle);
         JpusdCompleteList(extension, &done);
-    }
-        InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_STOPPED);
         return ScsiAdapterControlSuccess;
+    }
 
     case ScsiRestartAdapter:
-    JpusdScheduleTimer(extension);
         InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_RUNNING);
+        JpusdScheduleTimer(extension);
         return ScsiAdapterControlSuccess;
 
     default:
@@ -721,13 +730,14 @@ JpusdHwFreeAdapterResources(PVOID DeviceExtension)
     PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
 
     if (extension != NULL && extension->Signature == JPUSD_ADAPTER_SIGNATURE) {
-        /* Cancel and release the Storport-managed timer before extension teardown. */
+        /* Fence callbacks before cancelling the timer; scheduling is serialized
+         * with the same Storport lock, so a late callback cannot re-arm it. */
+        InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_REMOVED);
         JpusdCancelTimer(extension);
         if (extension->TimerHandle != NULL) {
             (VOID)StorPortFreeTimer(extension, extension->TimerHandle);
             extension->TimerHandle = NULL;
         }
-        InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_REMOVED);
         extension->Signature = 0;
     }
 }

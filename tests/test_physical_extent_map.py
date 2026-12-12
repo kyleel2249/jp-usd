@@ -145,10 +145,16 @@ class VerifiedPartitionBlockDeviceTests(unittest.TestCase):
             device.write(0, b"Z" * 4096)
 
     def test_identity_probe_error_closes_transport_and_fails_closed(self):
+        should_fail = False
+        def probe(_):
+            if should_fail:
+                raise OSError("device query failed")
+            return dict(self.live)
         device = VerifiedPartitionBlockDevice(
-            self.partition, lambda _: self.transport,
-            lambda _: (_ for _ in ()).throw(OSError("device query failed")),
+            self.partition, lambda _: self.transport, probe,
         )
+        device.open()
+        should_fail = True
         with self.assertRaises(PhysicalIdentityChanged):
             device.read(0, 4096)
         self.assertTrue(self.transport.closed)

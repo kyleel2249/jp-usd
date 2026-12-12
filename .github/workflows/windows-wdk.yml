@@ -2,22 +2,31 @@ name: Windows WDK driver build
 on:
   push:
     branches: [main]
-    paths: ['windows/JPUSD.Driver/**','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+    paths: ['windows/JPUSD.Driver/**','tests/scsi_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   pull_request:
-    paths: ['windows/JPUSD.Driver/**','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+    paths: ['windows/JPUSD.Driver/**','tests/scsi_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   wdk-build:
-    # Microsoft documents this GitHub-hosted runner with VS 2026 for WDK NuGet builds.
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
-      - name: Initialize MSVC developer environment\n        uses: ilammy/msvc-dev-cmd@v1\n      - name: Compile and run portable SCSI CDB protocol tests\n        shell: powershell\n        run: |\n          New-Item -ItemType Directory -Force artifacts/scsi-tests | Out-Null\n          cl.exe /nologo /W4 /WX /TC /I windows/JPUSD.Driver tests/scsi_protocol_tests.c windows/JPUSD.Driver/JPUSD.ScsiProtocol.c /Fe:artifacts/scsi-tests/scsi_protocol_tests.exe\n          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol test compilation failed.' }\n          & artifacts/scsi-tests/scsi_protocol_tests.exe\n          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol regression tests failed.' }\n      - name: Verify WDK project and build prerequisites
+      - name: Initialize MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile and run portable SCSI CDB protocol tests
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts/scsi-tests | Out-Null
+          cl.exe /nologo /W4 /WX /TC /I windows/JPUSD.Driver tests/scsi_protocol_tests.c windows/JPUSD.Driver/JPUSD.ScsiProtocol.c /Fe:artifacts/scsi-tests/scsi_protocol_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol test compilation failed.' }
+          & artifacts/scsi-tests/scsi_protocol_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'SCSI protocol regression tests failed.' }
+      - name: Verify WDK project and build prerequisites
         shell: powershell
         run: .\windows\Test-WdkEnvironment.ps1
       - name: Restore NuGet WDK and build x64 WDM foundation

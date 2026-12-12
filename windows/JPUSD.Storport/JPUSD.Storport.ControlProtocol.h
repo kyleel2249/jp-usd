@@ -10,19 +10,19 @@
 #define JPUSD_STORPORT_OPERATION_QUERY_STATUS 1u
 
 typedef struct _JPUSD_STORPORT_SERVICE_REQUEST {
-    unsigned long Size;
-    unsigned long Version;
-    unsigned long Operation;
-    unsigned long Reserved;
-    unsigned long long RequestId;
+    unsigned int Size;
+    unsigned int Version;
+    unsigned int Operation;
+    unsigned int Reserved;
+    unsigned int long RequestId;
 } JPUSD_STORPORT_SERVICE_REQUEST;
 
 typedef struct _JPUSD_STORPORT_SERVICE_RESPONSE {
-    unsigned long Size;
-    unsigned long Version;
-    unsigned long Status;
-    unsigned long AdapterState;
-    unsigned long Capabilities;
-    unsigned long Reserved;
-    unsigned long long Generation;
+    unsigned int Size;
+    unsigned int Version;
+    unsigned int Status;
+    unsigned int AdapterState;
+    unsigned int Capabilities;
+    unsigned int Reserved;
+    unsigned int long Generation;
 } JPUSD_STORPORT_SERVICE_RESPONSE;

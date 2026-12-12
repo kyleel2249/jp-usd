@@ -176,7 +176,7 @@ class AuditChain:
         digest = sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         try:
-            os.write(fd, (json.dumps({**body, "entry_hash": digest}, sort_keys=True) + "\\n").encode())
+            os.write(fd, (json.dumps({**body, "entry_hash": digest}, sort_keys=True) + "\n").encode())
             os.fsync(fd)
         finally:
             os.close(fd)

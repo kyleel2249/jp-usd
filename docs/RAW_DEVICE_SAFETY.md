@@ -1,6 +1,6 @@
 # Raw device and firmware safety policy
 
-There is no raw physical-disk write executor: the product supports inventory and preflight planning only for destructive raw-device workflows. It does not issue raw physical-disk writes, erase, format, partition-table destruction, destructive capacity tests, or firmware flash commands.
+There is no raw physical-disk write executor: stable identity revalidation is mandatory before device access. the product supports inventory and preflight planning only for destructive raw-device workflows. It does not issue raw physical-disk writes, erase, format, partition-table destruction, destructive capacity tests, or firmware flash commands.
 
 The `jpstorage.device_safety` module adds:
 - Stable device identity and serial validation, including stable identity revalidation immediately before any future device open.

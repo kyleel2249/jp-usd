@@ -57,8 +57,8 @@ The miniport must register as a virtual adapter using the Storport-supported vir
 
 ## Implementation sequence and exit criteria
 
-- [ ] Replace the no-device WDM foundation with a separate Storport VMiniport project and retain the foundation only as a toolchain smoke test until removal is safe.
-- [ ] Compile against pinned WDK/SDK packages with warnings-as-errors; inspect generated symbols, imports and binary metadata.
+- [x] Create a separate Storport VMiniport WDK project and retain the no-device WDM foundation as a toolchain smoke test. The new miniport registers required callbacks but deliberately rejects all requests until a durable backend is integrated. This does not satisfy disk enumeration or block-I/O acceptance.
+- [ ] Compile the new Storport VMiniport project against pinned WDK/SDK packages with warnings-as-errors; inspect generated symbols, imports and binary metadata. The previous WDM foundation build is green, but the new project's first build is pending.
 - [ ] Complete unit tests for CDB parsing, checked LBA arithmetic, sense mapping, geometry and state-machine transitions. A pure CDB parser helper and initial host-side regression tests are now present and wired into the Windows WDK workflow; this is not yet integrated into a Storport miniport.
 - [ ] Add a deterministic fake backend and host-side request-engine tests for completion races, cancellation, timeout, reset, service loss and teardown.
 - [ ] Add INF/catalog packaging and validate installation metadata; never install an unsigned or unreviewed driver on a production workstation.
@@ -97,3 +97,10 @@ These references define the Windows interface contract. They do not constitute i
 - [IOCTL_MINIPORT_PROCESS_SERVICE_IRP](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddscsi/ni-ntddscsi-ioctl_miniport_process_service_irp): caller-supplied user-defined input/output buffer contract.
 
 The reverse-callback mechanism is not represented as a proven bulk READ/WRITE transport. The separate data path remains an open implementation and validation gate.
+
+
+## Storport project scaffold added 2026-12-12
+
+A separate `windows/JPUSD.Storport/JPUSD.Storport.vcxproj` miniport project and `JPUSD.Storport.c` source have been added. The source uses the modern `HW_INITIALIZATION_DATA` path with `STOR_FEATURE_VIRTUAL_MINIPORT`, BTL8 addressing, and role-typed callback declarations. It registers `HwFindAdapter`, `HwInitialize`, `HwStartIo`, `HwAdapterControl`, `HwResetBus`, and `HwFreeAdapterResources`. The adapter configuration sets `VirtualDevice = TRUE`. The StartIo path completes requests as `SRB_STATUS_NO_DEVICE`; no LUN is advertised as usable and no READ/WRITE/flush is claimed. The project is a lab integration scaffold only. It has no INF/CAT and is not included in installation.
+
+The WDK build script now builds and hashes both the WDM foundation and the new Storport project. The new project's first WDK build is the next verification gate.

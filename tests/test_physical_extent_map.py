@@ -144,6 +144,15 @@ class VerifiedPartitionBlockDeviceTests(unittest.TestCase):
         with self.assertRaises(PhysicalExtentError):
             device.write(0, b"Z" * 4096)
 
+    def test_identity_probe_error_closes_transport_and_fails_closed(self):
+        device = VerifiedPartitionBlockDevice(
+            self.partition, lambda _: self.transport,
+            lambda _: (_ for _ in ()).throw(OSError("device query failed")),
+        )
+        with self.assertRaises(PhysicalIdentityChanged):
+            device.read(0, 4096)
+        self.assertTrue(self.transport.closed)
+
     def test_native_transport_short_read_fails_closed(self):
         class ShortRead(FakeTransport):
             def read_at(self, offset, length):

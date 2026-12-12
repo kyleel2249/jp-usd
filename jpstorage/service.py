@@ -1,8 +1,10 @@
 from __future__ import annotations
 import argparse
+import csv
 import hmac
 import json
 import secrets
+import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,11 +16,32 @@ MAX_BODY_BYTES = 64 * 1024
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+def secure_token_file(path: Path) -> None:
+    import os
+    if os.name == "nt":
+        system32 = Path(os.environ.get("SystemRoot", r"C:\\Windows")) / "System32"
+        whoami = system32 / "whoami.exe"
+        icacls = system32 / "icacls.exe"
+        result = subprocess.run([str(whoami), "/user", "/fo", "csv", "/nh"],
+                                capture_output=True, text=True, check=True)
+        rows = list(csv.reader(line for line in result.stdout.splitlines() if line.strip()))
+        if not rows or not rows[0] or not rows[0][0].startswith("S-1-"):
+            raise RuntimeError("Could not resolve the signed-in Windows user's SID for token ACL.")
+        sid = rows[0][0]
+        subprocess.run([str(icacls), str(path), "/inheritance:r", "/grant:r",
+                        f"*{sid}:(F)", "SYSTEM:(F)"],
+                       capture_output=True, text=True, check=True)
+    else:
+        os.chmod(path.parent, 0o700)
+        os.chmod(path, 0o600)
+
+
 def load_or_create_token(path: Path) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         if path.is_symlink() or not path.is_file():
             raise RuntimeError("Control token path must be a regular, non-symlink file.")
+        secure_token_file(path)
         token = path.read_text(encoding="utf-8").strip()
         if len(token) < 40:
             raise RuntimeError("Existing control token is invalid; rotate it securely.")
@@ -28,10 +51,10 @@ def load_or_create_token(path: Path) -> str:
         handle.write(token + "\n")
         handle.flush()
     try:
-        import os
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        secure_token_file(path)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
     print(f"Created local API control token at: {path}")
     print("Protect this token file; the desktop console reads it for the signed-in user.")
     return token

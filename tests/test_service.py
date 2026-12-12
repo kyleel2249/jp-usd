@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
 
 from jpstorage.engine import StorageEngine
-from jpstorage.service import make_handler
+from jpstorage.service import make_handler, load_or_create_token
 
 
 class ApiTests(unittest.TestCase):
@@ -38,6 +38,13 @@ class ApiTests(unittest.TestCase):
         req = Request(self.base + path, data=data, headers=headers, method=method)
         with urlopen(req, timeout=3) as response:
             return response.status, json.loads(response.read())
+
+    def test_token_is_created_and_reused(self):
+        token_path = Path(self.temp.name) / "private" / "control.token"
+        first = load_or_create_token(token_path)
+        second = load_or_create_token(token_path)
+        self.assertGreaterEqual(len(first), 40)
+        self.assertEqual(first, second)
 
     def test_console_page_is_served_without_api_token(self):
         req = Request(self.base + "/")

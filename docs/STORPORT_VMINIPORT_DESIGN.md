@@ -1,0 +1,78 @@
+# Storport virtual miniport architecture decision
+
+Status: **selected for implementation; not yet implemented or validated**  
+Decision date: 2026-12-12  
+Scope: Windows OS-visible virtual block device for JP-USD
+
+## Decision
+
+Use a Storport virtual miniport (VMiniport) as the Windows kernel-facing block-device adapter. Do not convert the existing WDM foundation driver into a pretend disk, and do not use a filesystem minifilter or WinFsp as a substitute for a block device. The existing Python pool remains a file-level reference engine and is not the miniport's backing store.
+
+The miniport must register as a virtual adapter using the Storport-supported virtual-device model. Its only purpose is to translate supported SCSI storage requests into bounded, cancellable requests to a separately validated block backend. The miniport must not perform filesystem operations, call user-mode code while holding spin locks, or expose arbitrary kernel memory or command execution.
+
+## Required components
+
+1. **Storport adapter and LUN lifecycle**
+   - DriverEntry initializes Storport with a complete HW_INITIALIZATION_DATA table.
+   - Implement and review the documented adapter callbacks for discovery, initialization, request dispatch, adapter control, reset, and resource teardown.
+   - Advertise a virtual device only through the documented virtual-miniport mechanism.
+   - Define stable adapter/LUN identity, one explicit virtual LUN initially, deterministic inquiry/VPD data, capacity, logical/physical sector sizes, alignment, queue depth and feature bits.
+   - PnP, power transitions, stop/remove, surprise removal, reset, unload and partial initialization unwind must be explicit state transitions.
+
+2. **SCSI command contract**
+   - Implement only a deliberately enumerated command allow-list: INQUIRY, REPORT LUNS as required by the chosen Storport model, TEST UNIT READY, READ CAPACITY(10/16), READ(10/16), WRITE(10/16), SYNCHRONIZE CACHE(10/16), REQUEST SENSE, MODE SENSE(6/10) and the minimum discovery commands Windows requires.
+   - Reject unsupported opcodes, invalid CDB lengths, invalid flags, out-of-range LBAs, integer overflow, impossible transfer lengths and misaligned requests with precise SCSI status/sense data.
+   - Do not advertise UNMAP/TRIM, FUA, write cache, flush, discard, reservations or any optional capability until the backend implements and tests its exact semantics.
+   - Validate every request against the published capacity with checked arithmetic before mapping buffers.
+
+3. **Asynchronous request engine**
+   - Define request ownership and exactly-once completion across queued, running, cancelled, timed-out, reset and teardown states.
+   - Bound queue depth and memory use; apply backpressure rather than allocating without limit.
+   - Support cancellation and timeout without completing a request twice or freeing a buffer still in use.
+   - Never block in a Storport callback on filesystem or pageable work. Use the documented Storport execution model and legal IRQL for every operation.
+   - Record counters and bounded ETW diagnostics without logging payload data or secrets.
+
+4. **Block backend**
+   - Introduce a versioned, authenticated, bounded kernel-to-service protocol only after choosing a supported Windows mechanism and proving its lifetime, security and crash behavior. A kernel driver must never trust a user-mode service merely because it is LocalSystem.
+   - Backend contract: read blocks, write blocks, flush, query geometry/capabilities, report health, freeze/quiesce, recover and detach.
+   - Every request carries a volume generation and transaction sequence; stale-generation I/O is rejected.
+   - Backend durability contract must specify ordering, flush barriers, FUA mapping (if advertised), torn-write behavior, journal commit points and recovery after either process or machine crash.
+   - A service restart must not silently reattach an inconsistent pool or report writes durable before they are durable.
+
+5. **Pool metadata and redundancy**
+   - Separate metadata quorum/availability from data placement; persist pool UUID, member UUIDs, geometry, generation, layout, checksums and write-intent journal.
+   - Implement transactional allocation, parity/mirror updates, write-hole protection, recovery and rebuild before presenting a redundant virtual disk.
+   - RAID-5 tolerates one member failure only and is not a backup. RAID-0 must not be offered for removable/unreliable media as a safe configuration.
+   - Scrub, latent-sector error handling, rebuild throttling, degraded state and operator-visible data-risk state are mandatory.
+
+6. **Security and privileged operations**
+   - Keep the service API command-scoped and deny-by-default. Authorize the installing operator SID and administrators separately; impersonate and revalidate every client request.
+   - Do not automatically add users to local Administrators or grant broad pipe ACLs.
+   - Bind destructive operations to a stable device identity plus fresh revalidation; exclude boot, system, pagefile, crash-dump and mounted protected volumes unless a separately reviewed supported workflow exists.
+   - Require verified backup evidence, explicit target/operation confirmation, transaction journal, audit event and post-operation verification for destructive operations.
+   - No generic firmware flashing or arbitrary raw-device write endpoint.
+
+## Implementation sequence and exit criteria
+
+- [ ] Replace the no-device WDM foundation with a separate Storport VMiniport project and retain the foundation only as a toolchain smoke test until removal is safe.
+- [ ] Compile against pinned WDK/SDK packages with warnings-as-errors; inspect generated symbols, imports and binary metadata.
+- [ ] Add unit tests for CDB parsing, checked LBA arithmetic, sense mapping, geometry and state-machine transitions.
+- [ ] Add a deterministic fake backend and host-side request-engine tests for completion races, cancellation, timeout, reset, service loss and teardown.
+- [ ] Add INF/catalog packaging and validate installation metadata; never install an unsigned or unreviewed driver on a production workstation.
+- [ ] Run Static Driver Verifier, Code Analysis, Driver Verifier and kernel fault-injection on isolated disposable VMs.
+- [ ] Run HLK storage, PnP, power, queue, alignment, flush/FUA, surprise-removal and stress suites.
+- [ ] Run physical-device compatibility, repeated reboot, forced service termination, power-loss, degraded rebuild, scrub and long-duration soak tests.
+- [ ] Obtain publisher signing and Microsoft attestation/WHQL evidence; verify timestamp, chain, revocation and package integrity.
+- [ ] Only then enable the driver installer and declare a production OS-visible pooled disk.
+
+## Explicit non-goals for the first kernel milestone
+
+- No generic SCSI pass-through.
+- No arbitrary firmware update interface.
+- No raw physical disk mutation from the desktop UI.
+- No support claim for removable USB media until surprise-removal and write-cache semantics are validated on target hardware.
+- No claim that a successful WDK compile proves device enumeration, block I/O correctness or data durability.
+
+## Current repository truth
+
+The current `windows/JPUSD.Driver/JPUSD.Driver.c` is a WDM no-device foundation: it completes create/close and rejects other IRPs. It has no Storport callbacks, no adapter, no LUN, no disk geometry and no block I/O. The existing successful WDK workflow proves only that this foundation compiles. The document above is the implementation contract, not evidence that the miniport exists.

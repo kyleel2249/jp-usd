@@ -12,7 +12,7 @@ if($source -notmatch 'WindowsKernelModeDriver10\.0'){throw 'The Windows kernel d
 if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Driver\JPUSD.Driver.c'))){throw 'WDM foundation source is missing.'}
 if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.c'))){throw 'Storport VMiniport source is missing.'}
 $miniportSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.c') -Raw
-foreach($required in @('StorPortInitialize','STOR_FEATURE_VIRTUAL_MINIPORT','HwStartIo','HwAdapterControl','HwResetBus','HwFreeAdapterResources','ConfigInfo->VirtualDevice = TRUE')) {
+foreach($required in @('StorPortInitialize','STOR_FEATURE_VIRTUAL_MINIPORT','HwStartIo','HwAdapterControl','HwResetBus','HwFreeAdapterResources','HwProcessServiceRequest','HwCompleteServiceIrp','IOCTL_MINIPORT_PROCESS_SERVICE_IRP','ConfigInfo->VirtualDevice = TRUE')) {
   if($miniportSource -notmatch [regex]::Escape($required)){throw "Storport VMiniport integration contract missing: $required"}
 }
 $miniportProjectSource=Get-Content -LiteralPath $storportProject -Raw

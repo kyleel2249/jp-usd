@@ -2,7 +2,26 @@
 /* Bounded Storport request-slot lifecycle primitives. This module arbitrates
  * request identity and terminal ownership only; caller owns SRB completion,
  * queueing, timers/DPCs, buffers, service transport and adapter rundown. */
+#ifdef JPUSD_REQUEST_ENGINE_USER_TEST
+#include <windows.h>
+typedef PVOID PSCSI_REQUEST_BLOCK;
+#define KeMemoryBarrier() MemoryBarrier()
+#define RtlZeroMemory(Destination, Length) ZeroMemory((Destination), (Length))
+#else
 #include <ntddk.h>
+#endif
+#ifndef _IRQL_requires_max_
+#define _IRQL_requires_max_(Level)
+#endif
+#ifndef _Inout_
+#define _Inout_
+#endif
+#ifndef _Out_
+#define _Out_
+#endif
+#ifndef _In_opt_
+#define _In_opt_
+#endif
 #define JPUSD_REQUEST_ENGINE_VERSION 1u
 #define JPUSD_REQUEST_STATE_FREE 0
 #define JPUSD_REQUEST_STATE_RESERVED 1

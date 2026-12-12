@@ -1,5 +1,7 @@
 #include <ntddk.h>
 #include <storport.h>
+#include <ntddscsi.h>
+#include "JPUSD.Storport.ControlProtocol.h"
 
 /*
  * JP-USD Storport virtual miniport integration milestone.
@@ -29,6 +31,8 @@ VIRTUAL_HW_FIND_ADAPTER JpusdVirtualFindAdapter;
 HW_RESET_BUS JpusdHwResetBus;
 HW_ADAPTER_CONTROL JpusdHwAdapterControl;
 HW_FREE_ADAPTER_RESOURCES JpusdHwFreeAdapterResources;
+HW_PROCESS_SERVICE_REQUEST JpusdHwProcessServiceRequest;
+HW_COMPLETE_SERVICE_IRP JpusdHwCompleteServiceIrp;
 
 _Use_decl_annotations_
 ULONG
@@ -182,6 +186,103 @@ JpusdHwAdapterControl(
 
 _Use_decl_annotations_
 VOID
+JpusdHwProcessServiceRequest(PVOID DeviceExtension, PVOID IrpPointer)
+{
+    PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
+    PIRP irp = (PIRP)IrpPointer;
+    PIO_STACK_LOCATION stack;
+    JPUSD_STORPORT_SERVICE_REQUEST request;
+    JPUSD_STORPORT_SERVICE_RESPONSE response;
+    PVOID systemBuffer;
+
+    if (irp == NULL) {
+        return;
+    }
+
+    if (extension == NULL || extension->Signature != JPUSD_ADAPTER_SIGNATURE) {
+        irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
+        irp->IoStatus.Information = 0;
+        StorPortCompleteServiceIrp(DeviceExtension, irp);
+        return;
+    }
+
+    stack = IoGetCurrentIrpStackLocation(irp);
+    if (stack == NULL ||
+        stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_MINIPORT_PROCESS_SERVICE_IRP) {
+        irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        irp->IoStatus.Information = 0;
+        StorPortCompleteServiceIrp(DeviceExtension, irp);
+        return;
+    }
+
+    if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(request) ||
+        stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(response)) {
+        irp->IoStatus.Status = STATUS_BUFFER_TOO_SMALL;
+        irp->IoStatus.Information = 0;
+        StorPortCompleteServiceIrp(DeviceExtension, irp);
+        return;
+    }
+
+    systemBuffer = irp->AssociatedIrp.SystemBuffer;
+    if (systemBuffer == NULL) {
+        irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
+        irp->IoStatus.Information = 0;
+        StorPortCompleteServiceIrp(DeviceExtension, irp);
+        return;
+    }
+
+    RtlCopyMemory(&request, systemBuffer, sizeof(request));
+    if (request.Size != sizeof(request) ||
+        request.Version != JPUSD_STORPORT_PROTOCOL_VERSION ||
+        request.Reserved != 0 ||
+        request.RequestId == 0) {
+        irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
+        irp->IoStatus.Information = 0;
+        StorPortCompleteServiceIrp(DeviceExtension, irp);
+        return;
+    }
+
+    if (request.Operation != JPUSD_STORPORT_OPERATION_QUERY_STATUS) {
+        irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+        irp->IoStatus.Information = 0;
+        StorPortCompleteServiceIrp(DeviceExtension, irp);
+        return;
+    }
+
+    RtlZeroMemory(&response, sizeof(response));
+    response.Size = sizeof(response);
+    response.Version = JPUSD_STORPORT_PROTOCOL_VERSION;
+    response.Status = STATUS_SUCCESS;
+    response.AdapterState = (ULONG)InterlockedCompareExchange(
+        &extension->LifecycleState, 0, 0);
+    response.Capabilities = 0; /* No block backend is attached yet. */
+    response.Generation = 0;
+
+    RtlCopyMemory(systemBuffer, &response, sizeof(response));
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    irp->IoStatus.Information = sizeof(response);
+    StorPortCompleteServiceIrp(DeviceExtension, irp);
+}
+
+_Use_decl_annotations_
+VOID
+JpusdHwCompleteServiceIrp(PVOID DeviceExtension)
+{
+    PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
+
+    /*
+     * Service IRPs are completed synchronously by HwProcessServiceRequest in
+     * this milestone, so there is no pending-IRP list to drain. If asynchronous
+     * reverse callbacks are added later, this callback must cancel and complete
+     * every queued IRP before adapter resources are released.
+     */
+    if (extension != NULL && extension->Signature == JPUSD_ADAPTER_SIGNATURE) {
+        InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_REMOVED);
+    }
+}
+
+_Use_decl_annotations_
+VOID
 JpusdHwFreeAdapterResources(PVOID DeviceExtension)
 {
     PJPUSD_ADAPTER_EXTENSION extension = (PJPUSD_ADAPTER_EXTENSION)DeviceExtension;
@@ -221,6 +322,8 @@ DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     initializationData.HwAdapterControl = JpusdHwAdapterControl;
     initializationData.HwBuildIo = NULL;
     initializationData.HwFreeAdapterResources = JpusdHwFreeAdapterResources;
+    initializationData.HwProcessServiceRequest = JpusdHwProcessServiceRequest;
+    initializationData.HwCompleteServiceIrp = JpusdHwCompleteServiceIrp;
     initializationData.FeatureSupport = STOR_FEATURE_VIRTUAL_MINIPORT;
     initializationData.SrbTypeFlags = SRB_TYPE_FLAG_SCSI_REQUEST_BLOCK;
     initializationData.AddressTypeFlags = ADDRESS_TYPE_FLAG_BTL8;

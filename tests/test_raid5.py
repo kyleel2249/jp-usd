@@ -1,18 +1,21 @@
 import tempfile, unittest
 from pathlib import Path
-from jpstorage.raid5 import Raid5Array, RaidError
+from jpstorage.raid5 import Raid5Array
 
 class Raid5Tests(unittest.TestCase):
-    def test_write_read_and_parity_rebuild(self):
+    def test_write_read_parity_and_single_member_rebuild(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); members=[root/f"m{i}.bin" for i in range(3)]
             a=Raid5Array(members,512)
             payload=b"durable block"
             a.write_block(0,payload)
             self.assertEqual(a.read_block(0)[:len(payload)],payload)
+            self.assertEqual(members[2].read_bytes()[:512],payload.ljust(512,b"\\0"))
+            members[0].unlink()
             replacement=root/"replacement.bin"
-            a.rebuild_member(0,replacement)
-            self.assertEqual(replacement.read_bytes()[:512],members[1].read_bytes()[:512] if False else a._reconstruct(0,0,0))
+            result=a.rebuild_member(0,replacement)
+            self.assertEqual(result["bytes"],512)
+            self.assertEqual(replacement.read_bytes()[:len(payload)],payload)
     def test_wal_replay(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); members=[root/f"m{i}" for i in range(3)]

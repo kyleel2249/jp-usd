@@ -40,6 +40,20 @@ class Raid5Tests(unittest.TestCase):
                 for logical_block, payload in enumerate(payloads):
                     self.assertEqual(rebuilt.read_block(logical_block), payload)
 
+    def test_two_missing_members_fail_closed(self):
+        from jpstorage.raid5 import RaidError
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            members = [root / f"member-{i}.bin" for i in range(3)]
+            array = Raid5Array(members, 512)
+            array.write_block(0, b"protected data")
+            members[0].unlink()
+            members[1].unlink()
+            with self.assertRaisesRegex(RaidError, "cannot recover more than one"):
+                array.read_block(0)
+            with self.assertRaisesRegex(RaidError, "degraded"):
+                array.write_block(0, b"overwrite")
+
     def test_wal_replay(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); members=[root/f"m{i}" for i in range(3)]

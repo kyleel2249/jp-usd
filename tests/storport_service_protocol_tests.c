@@ -10,7 +10,7 @@ int main(void)
     assert(sizeof(unsigned int) == 4);
     assert(sizeof(unsigned long long) == 8);
     assert(sizeof(request) == 24);
-    assert(sizeof(response) == 32);
+    assert(sizeof(response) == 40);
 
     request.Size = (unsigned int)sizeof(request);
     request.Version = JPUSD_STORPORT_PROTOCOL_VERSION;
@@ -25,8 +25,10 @@ int main(void)
     response.Version = JPUSD_STORPORT_PROTOCOL_VERSION;
     response.Status = 0;
     response.Capabilities = 0;
-    assert(response.Size == 32);
+    response.RequestId = request.RequestId;
+    assert(response.Size == 40);
     assert(response.Version == request.Version);
     assert(response.Capabilities == 0);
+    assert(response.RequestId == request.RequestId);
     return 0;
 }

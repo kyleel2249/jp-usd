@@ -188,7 +188,7 @@ class ExtentBlockPool:
         return {"allocated_bytes": added, "virtual_capacity_bytes": logical, "extents": created}
 
     def capacity(self) -> dict:
-        with self._connect() as db:
+        with self._db() as db:
             total = db.execute("SELECT COALESCE(SUM(length),0) AS n FROM extents WHERE state='ACTIVE'").fetchone()["n"]
             count = db.execute("SELECT COUNT(*) AS n FROM extents WHERE state='ACTIVE'").fetchone()["n"]
         return {"capacity_bytes": total, "extent_count": count, "redundancy": "none",
@@ -197,7 +197,7 @@ class ExtentBlockPool:
     def _segments(self, offset: int, length: int) -> Iterable[tuple[sqlite3.Row, int, int]]:
         end = offset + length
         cursor = offset
-        with self._connect() as db:
+        with self._db() as db:
             while cursor < end:
                 extent = db.execute(
                     "SELECT e.*,m.path,m.online,m.sector_size FROM extents e "
@@ -224,7 +224,10 @@ class ExtentBlockPool:
                                 (member_id,)).fetchone()
         if member is None:
             raise KeyError(member_id)
-        device = DurableFileBlockDevice(member["path"], member["capacity_bytes"], member["sector_size"])
+        backing_path = Path(member["path"])
+        if not backing_path.is_file():
+            raise MemberOffline(f"Backing member {member_id} is missing; refusing to recreate it.")
+        device = DurableFileBlockDevice(backing_path, member["capacity_bytes"], member["sector_size"])
         self._devices[member_id] = device
         return device
 
@@ -253,7 +256,7 @@ class ExtentBlockPool:
                     raise BlockPoolError("Short read from backing member.")
                 chunks.append(data)
             result = b"".join(chunks)
-            with self._connect() as db:
+            with self._db() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
                            "VALUES('READ',?,?,'COMPLETED')", (offset, length))
             return result
@@ -268,7 +271,7 @@ class ExtentBlockPool:
             for extent, physical, count in self._segments(offset, len(payload)):
                 self._device_for(extent["member_id"]).write(physical, payload[cursor:cursor + count])
                 cursor += count
-            with self._connect() as db:
+            with self._db() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
                            "VALUES('WRITE',?,?,'DURABLE')", (offset, len(payload)))
 
@@ -279,7 +282,7 @@ class ExtentBlockPool:
                 if not member["online"]:
                     raise MemberOffline(f"Member {member['member_id']} is offline.")
                 self._device_for(member["member_id"]).flush()
-            with self._connect() as db:
+            with self._db() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
                            "VALUES('FLUSH',0,0,'DURABLE')")
 
@@ -291,7 +294,7 @@ class ExtentBlockPool:
                 raise KeyError(member_id)
 
     def mapping(self) -> list[dict]:
-        with self._connect() as db:
+        with self._db() as db:
             rows = db.execute(
                 "SELECT logical_start,length,member_id,member_offset,state FROM extents "
                 "ORDER BY logical_start"

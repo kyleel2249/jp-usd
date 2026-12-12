@@ -42,8 +42,8 @@ internal sealed class StorportBlockWorker(ILogger<StorportBlockWorker> logger) :
             logger.LogInformation("Storport data plane is not configured. Set JPUSD_STORPORT_PATH, JPUSD_BACKING_FILE, JPUSD_CAPACITY_BYTES and JPUSD_BLOCK_SIZE to enable the isolated file-backed lab target.");
             return;
         }
-        if (!Regex.IsMatch(adapterPath, @"^\\.\Scsid+:$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            throw new InvalidOperationException("JPUSD_STORPORT_PATH must be an explicit path such as \\.\Scsi0:.");
+        if (!Regex.IsMatch(adapterPath, @"^\\\\\.\\Scsi\d+:$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            throw new InvalidOperationException(@"JPUSD_STORPORT_PATH must be an explicit path such as \\.\Scsi0:.");
 
         using var store = new DurableFileBlockStore(backingPath, capacity, blockSize);
         while (!stoppingToken.IsCancellationRequested)

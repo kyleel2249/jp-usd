@@ -130,8 +130,8 @@ class ExtentBlockPool:
         size = path.stat().st_size
         if size <= 0 or size % sector_size:
             raise BlockPoolError("Backing file size must be positive and sector aligned.")
-        if size % self.extent_bytes:
-            raise BlockPoolError("Backing file capacity must be a multiple of extent_bytes.")
+        if size % self.extent_bytes or self.extent_bytes % sector_size:
+            raise BlockPoolError("Backing capacity and extent size must align to the member sector size.")
         with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -210,9 +210,15 @@ class ExtentBlockPool:
                 yield extent, extent["member_offset"] + within, take
                 cursor += take
 
+    def _logical_sector_size(self) -> int:
+        with self._db() as db:
+            row = db.execute("SELECT COALESCE(MAX(sector_size),512) AS n FROM members").fetchone()
+        return int(row["n"])
+
     def _validate_io(self, offset: int, length: int):
-        if offset < 0 or length < 0 or offset % 512 or length % 512:
-            raise ValueError("I/O offset and length must be non-negative and 512-byte aligned")
+        sector = self._logical_sector_size()
+        if offset < 0 or length < 0 or offset % sector or length % sector:
+            raise ValueError(f"I/O offset and length must be non-negative and {sector}-byte aligned")
         if length == 0:
             return
         cap = self.capacity()["capacity_bytes"]

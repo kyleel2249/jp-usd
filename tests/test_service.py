@@ -1,0 +1,65 @@
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from http.server import ThreadingHTTPServer
+
+from jpstorage.engine import StorageEngine
+from jpstorage.service import make_handler
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.engine = StorageEngine(root / "metadata")
+        self.token = "test-token-with-more-than-forty-characters-0123456789"
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.engine, self.token))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.temp.cleanup()
+
+    def request(self, path, method="GET", body=None, token=None):
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = Request(self.base + path, data=data, headers=headers, method=method)
+        with urlopen(req, timeout=3) as response:
+            return response.status, json.loads(response.read())
+
+    def test_requires_bearer_token(self):
+        with self.assertRaises(HTTPError) as caught:
+            self.request("/api/status")
+        self.assertEqual(caught.exception.code, 401)
+
+    def test_rejects_invalid_token(self):
+        with self.assertRaises(HTTPError) as caught:
+            self.request("/api/status", token="incorrect-token")
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_authenticated_status(self):
+        status, body = self.request("/api/status", token=self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["service"], "JP-USD Storage Engine")
+
+    def test_add_member_requires_token_and_registers_path(self):
+        member_path = Path(self.temp.name) / "member"
+        status, body = self.request("/api/members", "POST", {"path": str(member_path)}, self.token)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.engine.members()[0]["id"], body["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()

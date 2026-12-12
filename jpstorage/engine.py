@@ -8,7 +8,10 @@ class InsufficientCapacity(StorageError): pass
 class IntegrityError(StorageError): pass
 
 class StorageEngine:
-    """Transactional file-level pool with synchronous whole-file replicas."""
+    """Transactional file-level pool with synchronous whole-file replicas.
+
+    This is a userspace file-pool backend, not a kernel block device or RAID driver.
+    """
     def __init__(self, root):
         self.root=Path(root).resolve(); self.root.mkdir(parents=True,exist_ok=True)
         self.db_path=self.root/"metadata.sqlite3"; self.lock=threading.RLock(); self._init_db()
@@ -25,10 +28,13 @@ class StorageEngine:
         with self._db() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL DEFAULT 1,created REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,size INTEGER NOT NULL,sha256 TEXT NOT NULL,state TEXT NOT NULL,created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,size INTEGER NOT NULL,sha256 TEXT NOT NULL,state TEXT NOT NULL,created REAL NOT NULL,expected_replicas INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS replicas(object_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,member_id TEXT NOT NULL REFERENCES members(id),relpath TEXT NOT NULL,sha256 TEXT NOT NULL,PRIMARY KEY(object_id,member_id));
             CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY AUTOINCREMENT,txid TEXT NOT NULL,phase TEXT NOT NULL,detail TEXT NOT NULL,created REAL NOT NULL);
             """)
+            columns={row["name"] for row in db.execute("PRAGMA table_info(objects)")}
+            if "expected_replicas" not in columns:
+                db.execute("ALTER TABLE objects ADD COLUMN expected_replicas INTEGER NOT NULL DEFAULT 1")
     def add_member(self,path,member_id=None):
         p=Path(path).resolve(); p.mkdir(parents=True,exist_ok=True)
         if p==self.root or self.root in p.parents: raise StorageError("Member cannot be inside metadata root.")
@@ -45,12 +51,25 @@ class StorageEngine:
         return out
     def _journal(self,db,tx,phase,detail):
         db.execute("INSERT INTO journal(txid,phase,detail,created) VALUES(?,?,?,?)",(tx,phase,json.dumps(detail,sort_keys=True),time.time()))
+    @staticmethod
+    def _hash_file(path):
+        digest=hashlib.sha256()
+        with Path(path).open("rb") as stream:
+            for chunk in iter(lambda:stream.read(1024*1024),b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    @staticmethod
+    def _sync_directory(path):
+        if os.name=="nt": return
+        fd=os.open(path,os.O_RDONLY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
     def put(self,name,source,replicas=1):
         if not name or name in {".",".."} or "/" in name or "\\" in name: raise StorageError("Object name must be a simple filename.")
         if replicas<1: raise ValueError("replicas must be >= 1")
         src=Path(source)
         if not src.is_file(): raise FileNotFoundError(src)
-        digest=hashlib.sha256(src.read_bytes()).hexdigest(); size=src.stat().st_size
+        size=src.stat().st_size; digest=self._hash_file(src)
         tx,oid=str(uuid.uuid4()),str(uuid.uuid4())
         with self.lock:
             candidates=[m for m in self.members() if m["enabled"] and m["online"] and m["free_bytes"]>=size]
@@ -61,58 +80,91 @@ class StorageEngine:
                 with self._db() as db:
                     db.execute("BEGIN IMMEDIATE")
                     if db.execute("SELECT 1 FROM objects WHERE name=?",(name,)).fetchone(): raise StorageError("Object name already exists.")
-                    self._journal(db,tx,"PREPARED",{"name":name,"members":[m["id"] for m in chosen]})
-                    db.execute("INSERT INTO objects VALUES(?,?,?,?,?,?)",(oid,name,size,digest,"PREPARING",time.time())); db.commit()
-                for m in chosen:
-                    d=Path(m["path"])/".jp-usd"/"objects"; d.mkdir(parents=True,exist_ok=True)
-                    fd,tmp=tempfile.mkstemp(prefix=".txn-",dir=d); os.close(fd); temp=Path(tmp)
-                    shutil.copyfile(src,temp)
-                    with temp.open("r+b") as f: f.flush(); os.fsync(f.fileno())
-                    if hashlib.sha256(temp.read_bytes()).hexdigest()!=digest: raise IntegrityError("Staged checksum mismatch.")
-                    staged.append((m,temp,d/oid))
-                for m,temp,final in staged:
-                    os.replace(temp,final)
-                    with self._db() as db: db.execute("INSERT INTO replicas VALUES(?,?,?,?)",(oid,m["id"],str(final.relative_to(m["path"])),digest))
+                    self._journal(db,tx,"PREPARED",{"object_id":oid,"name":name,"members":[m["id"] for m in chosen],"expected_replicas":replicas})
+                    db.execute("INSERT INTO objects(id,name,size,sha256,state,created,expected_replicas) VALUES(?,?,?,?,?,?,?)",
+                               (oid,name,size,digest,"PREPARING",time.time(),replicas))
+                    db.commit()
+                for member in chosen:
+                    directory=Path(member["path"])/".jp-usd"/"objects"; directory.mkdir(parents=True,exist_ok=True)
+                    fd,tmp=tempfile.mkstemp(prefix=".txn-",dir=directory); os.close(fd)
+                    temporary=Path(tmp); final=directory/oid
+                    staged.append((member,temporary,final))
+                    shutil.copyfile(src,temporary)
+                    with temporary.open("r+b") as stream: stream.flush(); os.fsync(stream.fileno())
+                    if self._hash_file(temporary)!=digest: raise IntegrityError("Staged checksum mismatch; source may have changed.")
+                for member,temporary,final in staged:
+                    os.replace(temporary,final)
+                    self._sync_directory(final.parent)
+                    with self._db() as db:
+                        db.execute("INSERT INTO replicas VALUES(?,?,?,?)",
+                                   (oid,member["id"],str(final.relative_to(member["path"])),digest))
                 with self._db() as db:
-                    db.execute("BEGIN IMMEDIATE"); db.execute("UPDATE objects SET state='COMMITTED' WHERE id=?",(oid,))
-                    self._journal(db,tx,"COMMITTED",{"object_id":oid,"replicas":len(staged)}); db.commit()
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("UPDATE objects SET state='COMMITTED' WHERE id=?",(oid,))
+                    self._journal(db,tx,"COMMITTED",{"object_id":oid,"replicas":len(staged)})
+                    db.commit()
                 return {"id":oid,"name":name,"size":size,"sha256":digest,"state":"COMMITTED","replicas":len(staged)}
-            except Exception as e:
-                for _,temp,_ in staged:
-                    try: temp.unlink(missing_ok=True)
-                    except OSError: pass
+            except Exception as exc:
+                for _,temporary,final in staged:
+                    for candidate in (temporary,final):
+                        try: candidate.unlink(missing_ok=True)
+                        except OSError: pass
                 with self._db() as db:
-                    db.execute("UPDATE objects SET state='DEGRADED' WHERE id=?",(oid,)); self._journal(db,tx,"ABORTED",{"error":str(e)})
+                    db.execute("DELETE FROM replicas WHERE object_id=?",(oid,))
+                    db.execute("UPDATE objects SET state='DEGRADED' WHERE id=?",(oid,))
+                    self._journal(db,tx,"ABORTED",{"error":str(exc)})
                 raise
     def list_objects(self):
         with self._db() as db: rows=db.execute("SELECT * FROM objects ORDER BY created DESC").fetchall()
-        return [dict(r) for r in rows]
+        return [dict(row) for row in rows]
     def verify(self,oid):
         with self._db() as db:
             obj=db.execute("SELECT * FROM objects WHERE id=?",(oid,)).fetchone()
             reps=db.execute("SELECT r.*,m.path FROM replicas r JOIN members m ON m.id=r.member_id WHERE r.object_id=?",(oid,)).fetchall()
         if not obj: raise KeyError(oid)
         checks=[]
-        for r in reps:
-            p=Path(r["path"])/r["relpath"]
-            try: actual=hashlib.sha256(p.read_bytes()).hexdigest()
+        for replica in reps:
+            path=Path(replica["path"])/replica["relpath"]
+            try: actual=self._hash_file(path)
             except OSError: actual=None
-            checks.append({"member_id":r["member_id"],"ok":actual==obj["sha256"],"sha256":actual})
-        return {"object_id":oid,"expected_sha256":obj["sha256"],"replicas":checks,"healthy":bool(checks) and all(c["ok"] for c in checks)}
+            checks.append({"member_id":replica["member_id"],"ok":actual==obj["sha256"],"sha256":actual})
+        return {"object_id":oid,"expected_sha256":obj["sha256"],"replicas":checks,
+                "healthy":len(checks)==obj["expected_replicas"] and all(c["ok"] for c in checks)}
     def recover(self):
+        reconciled=0
         with self._db() as db:
-            rows=db.execute("SELECT id FROM objects WHERE state='PREPARING'").fetchall()
+            rows=db.execute("SELECT id,sha256,expected_replicas FROM objects WHERE state='PREPARING'").fetchall()
+            prepared=db.execute("SELECT detail FROM journal WHERE phase='PREPARED' ORDER BY seq").fetchall()
+            plans={}
+            for entry in prepared:
+                try:
+                    detail=json.loads(entry["detail"])
+                    if detail.get("object_id"): plans[detail["object_id"]]=detail
+                except (TypeError,json.JSONDecodeError): continue
             for row in rows:
-                oid=row["id"]; obj=db.execute("SELECT sha256 FROM objects WHERE id=?",(oid,)).fetchone()
-                reps=db.execute("SELECT r.*,m.path FROM replicas r JOIN members m ON m.id=r.member_id WHERE r.object_id=?",(oid,)).fetchall()
-                good=sum(1 for r in reps if self._matches(Path(r["path"])/r["relpath"],obj["sha256"]))
-                state="COMMITTED" if good else "DEGRADED"
-                db.execute("UPDATE objects SET state=? WHERE id=?",(state,oid)); self._journal(db,"recovery-"+oid,state,{"valid_replicas":good})
-        return {"reconciled":len(rows)}
-    @staticmethod
-    def _matches(path,digest):
-        try: return hashlib.sha256(path.read_bytes()).hexdigest()==digest
+                oid=row["id"]; plan=plans.get(oid,{})
+                good=0
+                for member_id in plan.get("members",[]):
+                    member=db.execute("SELECT path FROM members WHERE id=?",(member_id,)).fetchone()
+                    if not member: continue
+                    directory=Path(member["path"])/".jp-usd"/"objects"
+                    final=directory/oid
+                    if self._matches(final,row["sha256"]):
+                        relative=str(final.relative_to(member["path"]))
+                        db.execute("INSERT OR IGNORE INTO replicas VALUES(?,?,?,?)",
+                                   (oid,member_id,relative,row["sha256"]))
+                        good+=1
+                state="COMMITTED" if good>=row["expected_replicas"] else "DEGRADED"
+                db.execute("UPDATE objects SET state=? WHERE id=?",(state,oid))
+                self._journal(db,"recovery-"+oid,state,{"valid_replicas":good,"expected_replicas":row["expected_replicas"]})
+                reconciled+=1
+        return {"reconciled":reconciled}
+    @classmethod
+    def _matches(cls,path,digest):
+        try: return cls._hash_file(path)==digest
         except OSError: return False
     def status(self):
         members=self.members(); objects=self.list_objects()
-        return {"service":"JP-USD Storage Engine","version":"0.2.0","member_count":len(members),"object_count":len(objects),"committed_bytes":sum(o["size"] for o in objects if o["state"]=="COMMITTED"),"members":members,"objects":objects}
+        return {"service":"JP-USD Storage Engine","version":"0.3.0","member_count":len(members),
+                "object_count":len(objects),"committed_bytes":sum(o["size"] for o in objects if o["state"]=="COMMITTED"),
+                "members":members,"objects":objects}

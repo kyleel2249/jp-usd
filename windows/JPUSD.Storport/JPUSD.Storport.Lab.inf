@@ -1,0 +1,60 @@
+; JP-USD Storport VMiniport LAB PACKAGE ONLY.
+; This adapter intentionally returns SRB_STATUS_NO_DEVICE for every request.
+; It is not a production storage driver and must not be installed on a production host.
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=SCSIAdapter
+ClassGuid={4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/12/2026,0.1.0.0
+CatalogFile=JPUSD.Storport.Lab.cat
+PnpLockdown=1
+
+[SourceDisksNames]
+1=%DiskDescription%,,,
+
+[SourceDisksFiles]
+JPUSD.Storport.Lab.sys=1
+
+[DestinationDirs]
+DefaultDestDir=12
+DriverCopy=12
+
+[Manufacturer]
+%Provider%=Models,NTamd64
+
+[Models.NTamd64]
+%DeviceDescription%=JPUSD_Install.NT,Root\JPUSDStorportLab
+
+[ControlFlags]
+ExcludeFromSelect=*
+
+[JPUSD_Install.NT]
+CopyFiles=DriverCopy
+
+[JPUSD_Install.NT.Services]
+AddService=JPUSDStorport,%SPSVCINST_ASSOCSERVICE%,JPUSD_Service_Install
+
+[JPUSD_Service_Install]
+ServiceType=%SERVICE_KERNEL_DRIVER%
+StartType=%SERVICE_DEMAND_START%
+ErrorControl=%SERVICE_ERROR_NORMAL%
+ServiceBinary=%12%\JPUSD.Storport.Lab.sys
+LoadOrderGroup="SCSI Miniport"
+AddReg=BusType_Install
+
+[BusType_Install]
+HKR,"Parameters","BusType",0x00010001,0x0000000E
+
+[DriverCopy]
+JPUSD.Storport.Lab.sys,,,1
+
+[Strings]
+Provider="JPUSD"
+DeviceDescription="JP-USD Storport Virtual Adapter (LAB ONLY - NO DISK I/O)"
+DiskDescription="JP-USD Storport Virtual Miniport Lab Package"
+SPSVCINST_ASSOCSERVICE=0x00000002
+SERVICE_KERNEL_DRIVER=1
+SERVICE_DEMAND_START=3
+SERVICE_ERROR_NORMAL=1

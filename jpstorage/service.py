@@ -25,9 +25,9 @@ def secure_token_file(path: Path) -> None:
         result = subprocess.run([str(whoami), "/user", "/fo", "csv", "/nh"],
                                 capture_output=True, text=True, check=True)
         rows = list(csv.reader(line for line in result.stdout.splitlines() if line.strip()))
-        if not rows or not rows[0] or not rows[0][0].startswith("S-1-"):
+        sid = next((value.strip() for row in rows for value in row if value.strip().startswith("S-1-")), None)
+        if not sid:
             raise RuntimeError("Could not resolve the signed-in Windows user's SID for token ACL.")
-        sid = rows[0][0]
         subprocess.run([str(icacls), str(path), "/inheritance:r", "/grant:r",
                         f"*{sid}:(F)", "SYSTEM:(F)"],
                        capture_output=True, text=True, check=True)

@@ -38,6 +38,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jpusd-wdk-unsigned-lab-${{ github.sha }}
-          path: artifacts/driver/Release/JPUSD.Foundation.sys
+          path: |
+            artifacts/driver/Release/JPUSD.Foundation.sys
+            artifacts/driver/storport/Release/JPUSD.Storport.Lab.sys
           if-no-files-found: error
           retention-days: 14

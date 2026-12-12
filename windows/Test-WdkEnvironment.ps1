@@ -27,6 +27,7 @@ foreach($required in @('Class=SCSIAdapter','Root\JPUSDStorportLab','SERVICE_DEMA
   if($labInfSource -notmatch [regex]::Escape($required)){throw "Lab INF contract missing: $required"}
 }
 if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf" />'){throw 'Storport lab INF is not included in the driver package project.'}
+if($miniportProjectSource -notmatch '<FilesToPackage Include="\$\(TargetPath\)"'){throw 'Storport SYS binary is not included in the driver package.'}
 if($miniportProjectSource -notmatch '<DriverPackageType>PlugAndPlay</DriverPackageType>'){throw 'Storport lab package must be a PlugAndPlay package.'}
 [pscustomobject]@{
   ComputerName=$env:COMPUTERNAME

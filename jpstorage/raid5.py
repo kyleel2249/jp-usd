@@ -29,7 +29,7 @@ class Raid5Array:
     def _read(self, member, offset):
         with self.members[member].open("rb") as f:
             f.seek(offset); b=f.read(self.block_size)
-        return b.ljust(self.block_size,b"\\0")
+        return b.ljust(self.block_size,b"\0")
     def _write(self, member, offset, block):
         with self.members[member].open("r+b") as f:
             f.seek(offset); f.write(block); f.flush(); os.fsync(f.fileno())
@@ -50,9 +50,10 @@ class Raid5Array:
             with os.fdopen(fd,"w",encoding="utf-8") as f:
                 json.dump(record,f,sort_keys=True); f.flush(); os.fsync(f.fileno())
             os.replace(tmp,self.journal)
-            d=os.open(self.journal.parent,os.O_RDONLY)
-            try: os.fsync(d)
-            finally: os.close(d)
+            if os.name != "nt":
+                d=os.open(self.journal.parent,os.O_RDONLY)
+                try: os.fsync(d)
+                finally: os.close(d)
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
     def _apply_record(self, rec):
@@ -67,7 +68,7 @@ class Raid5Array:
             return {"replayed":True,"stripe":rec["stripe"]}
     def write_block(self, logical_block, data):
         if logical_block<0 or len(data)>self.block_size: raise ValueError("invalid logical block or payload")
-        payload=data.ljust(self.block_size,b"\\0"); stripe,slot=divmod(logical_block,self.data_members)
+        payload=data.ljust(self.block_size,b"\0"); stripe,slot=divmod(logical_block,self.data_members)
         with self.lock:
             self.recover()
             ids=self._data_indices(stripe); off=stripe*self.block_size

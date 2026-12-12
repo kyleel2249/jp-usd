@@ -5,6 +5,8 @@ $ErrorActionPreference='Stop'
 $repoRoot=Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'Test-WdkEnvironment.ps1') | Write-Output
 $msbuild=(Get-Command msbuild.exe -ErrorAction Stop).Source
+if ($msbuild -notmatch '[\\/]amd64[\\/]') { throw "The WDK NuGet ApiValidator requires x64 MSBuild. Resolved MSBuild path: $msbuild" }
+Write-Host "Using x64 MSBuild: $msbuild"
 
 $projects = @(
     @{ Name='WDM foundation smoke test'; Path=(Join-Path $PSScriptRoot 'JPUSD.Driver\JPUSD.Driver.vcxproj'); Output=(Join-Path $repoRoot "artifacts\driver\$Configuration\JPUSD.Foundation.sys") },

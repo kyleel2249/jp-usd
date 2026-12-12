@@ -43,5 +43,7 @@ jobs:
           path: |
             artifacts/driver/Release/JPUSD.Foundation.sys
             artifacts/driver/storport/Release/JPUSD.Storport.Lab.sys
+            artifacts/driver/storport/Release/JPUSD.Storport.Lab.inf
+            artifacts/driver/storport/Release/JPUSD.Storport.Lab.cat
           if-no-files-found: error
           retention-days: 14

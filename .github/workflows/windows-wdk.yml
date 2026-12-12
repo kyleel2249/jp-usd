@@ -2,7 +2,7 @@ name: Windows WDK driver build
 on:
   push:
     branches: [main]
-    paths: ['windows/JPUSD.Driver/**','tests/scsi_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   pull_request:
     paths: ['windows/JPUSD.Driver/**','tests/scsi_protocol_tests.c','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
   workflow_dispatch:

@@ -33,6 +33,7 @@
 <ItemGroup><ClCompile Include="JPUSD.Driver.c" /></ItemGroup>
 <ItemGroup>
   <PackageReference Include="Microsoft.Windows.WDK.x64" Version="10.0.28000.2526" />
+  <PackageReference Include="Microsoft.Windows.SDK.CPP.x64" Version="10.0.28000.1839" />
 </ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

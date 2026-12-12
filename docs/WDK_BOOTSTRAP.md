@@ -9,6 +9,6 @@ Run locally from a Visual Studio 2026 Developer PowerShell with the Desktop deve
 .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
 ```
 
-MSBuild restores the WDK package through NuGet and writes an unsigned lab .sys to `artifacts/driver/Release`. This current WDM source is only a toolchain foundation: it creates no device object, virtual disk, storage request queue or block I/O. It must never be installed as a storage driver.
+MSBuild restores the WDK and matching SDK C++ packages through NuGet, disables signing for the unsigned lab build, and writes an unsigned lab .sys to `artifacts/driver/Release`. This current WDM source is only a toolchain foundation: it creates no device object, virtual disk, storage request queue or block I/O. It must never be installed as a storage driver.
 
 The automated build does not perform Driver Verifier, Static Driver Verifier, HLK, hardware compatibility, power-failure or surprise-removal validation. It does not sign the driver or produce an INF/CAT install package. Those remain separate production gates.

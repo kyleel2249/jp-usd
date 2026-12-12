@@ -166,6 +166,50 @@ class PhysicalExtentMap:
             "reason": "No native Windows partition transport is registered; Storport exposure remains disabled.",
         }
 
+    def open_verified_member(
+        self,
+        provider_result: dict,
+        transport_factory: Callable[["VerifiedPartition"], "PartitionTransport"],
+        identity_probe: Callable[["VerifiedPartition"], dict],
+        *,
+        allow_writes: bool = False,
+    ) -> "VerifiedPartitionBlockDevice":
+        part = VerifiedPartition.from_provider(provider_result)
+        state = self.allocator.status()
+        member = state["members"].get(part.member_id)
+        if member is None or member.get("identity") != part.identity_record():
+            raise PhysicalExtentError("Physical member is not committed in the persistent extent map.")
+        extent = next(
+            (e for e in state["extents"] if e["reservation_id"] == part.partition_guid),
+            None,
+        )
+        if (extent is None or extent["member_id"] != part.member_id
+                or extent["offset"] != 0 or extent["length"] != part.length_bytes
+                or extent["state"] != "RESERVED"):
+            raise PhysicalExtentError("Exact GPT reservation is not present in the committed extent map.")
+
+        def mapping_guard() -> bool:
+            current = self.allocator.status()
+            current_member = current["members"].get(part.member_id)
+            current_extent = next(
+                (e for e in current["extents"] if e["reservation_id"] == part.partition_guid),
+                None,
+            )
+            return (
+                current_member is not None
+                and current_member.get("identity") == part.identity_record()
+                and current_extent is not None
+                and current_extent["member_id"] == part.member_id
+                and current_extent["offset"] == 0
+                and current_extent["length"] == part.length_bytes
+                and current_extent["state"] == "RESERVED"
+            )
+
+        return VerifiedPartitionBlockDevice(
+            part, transport_factory, identity_probe,
+            allow_writes=allow_writes, mapping_guard=mapping_guard,
+        )
+
 
 class PartitionTransport(Protocol):
     def read_at(self, offset: int, length: int) -> bytes: ...
@@ -191,6 +235,7 @@ class VerifiedPartitionBlockDevice:
         *,
         allow_writes: bool = False,
         max_transfer_bytes: int = MAX_TRANSFER_BYTES,
+        mapping_guard: Callable[[], bool] | None = None,
     ):
         if max_transfer_bytes <= 0 or max_transfer_bytes > MAX_TRANSFER_BYTES:
             raise ValueError("max_transfer_bytes must be between 1 and 65536")
@@ -201,6 +246,7 @@ class VerifiedPartitionBlockDevice:
         self._probe = identity_probe
         self.allow_writes = allow_writes
         self.max_transfer_bytes = max_transfer_bytes
+        self._mapping_guard = mapping_guard or (lambda: True)
         self._lock = threading.RLock()
         self._transport: PartitionTransport | None = None
 
@@ -210,6 +256,9 @@ class VerifiedPartitionBlockDevice:
         except Exception as exc:
             self.close()
             raise PhysicalIdentityChanged("Live identity probe failed; physical I/O is fenced.") from exc
+        if not self._mapping_guard():
+            self.close()
+            raise PhysicalIdentityChanged("Committed extent-map membership changed; physical I/O is fenced.")
         expected = self.partition.identity_record()
         if not isinstance(live, dict):
             raise PhysicalIdentityChanged("Live identity probe returned no identity.")

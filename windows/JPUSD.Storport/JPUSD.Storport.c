@@ -57,7 +57,7 @@ HW_COMPLETE_SERVICE_IRP JpusdHwCompleteServiceIrp;
 static VOID
 JpusdAcquireLock(PJPUSD_ADAPTER_EXTENSION Extension, PSTOR_LOCK_HANDLE LockHandle)
 {
-    StorPortAcquireSpinLock(Extension, StartIoLock, NULL, LockHandle);
+    StorPortAcquireSpinLock(Extension, InterruptLock, NULL, LockHandle);
 }
 
 static VOID
@@ -271,7 +271,10 @@ JpusdHwInitialize(PVOID DeviceExtension)
     }
 
     InterlockedExchange(&extension->LifecycleState, JPUSD_ADAPTER_STATE_RUNNING);
-    JpusdScheduleTimer(extension);
+    if (extension->TimerHandle != NULL) {
+        (VOID)StorPortRequestTimer(extension, extension->TimerHandle,
+            JpusdTimerRoutine, NULL, 1000000ULL, 0);
+    }
     return TRUE;
 }
 

@@ -1,32 +1,35 @@
 # JP-USD — Windows-first Storage Engineering Platform
 
-**Status: Windows .NET service/WPF inventory prototype and Python transactional file-pooling/RAID reference backend. WDK foundation source and gated build/release automation are included. Not yet a production virtual block device or certified storage product.**
+**Status:** Windows .NET service/WPF control-plane prototype; signed-in operator SID authorization; automatic self-contained Windows EXE packaging; authenticated Python file-pool console; transactional whole-file replicas and hash-chained audit reference implementation. Not yet a production virtual block device or certified storage product.
 
-## Windows SDK projects
-- windows/JPUSD.Service — .NET 8 Windows Service with SYSTEM/Administrators-only named-pipe ACL and fixed, read-only disk inventory.
-- windows/JPUSD.Desktop — native WPF client for service status and physical-disk inventory.
-- windows/JPUSD.Driver — minimal WDM toolchain foundation. It creates no disk and performs no storage I/O.
-- windows/Build-Wdk.ps1 — validates and builds the WDK foundation on a provisioned Windows host.
-- windows/Install-JPUSD.ps1 — elevated service/application bootstrap; it does not install a storage driver.
+## Windows application
+- `windows/JPUSD.Service` — LocalSystem Windows service with exact operator-SID named-pipe ACL and per-request client identity validation. Current native commands: identity, status, read-only physical disk inventory.
+- `windows/JPUSD.Desktop` — native WPF operator UI.
+- `windows/Install-JPUSD.ps1` — elevated staged installer with failure rollback and retained previous-version rollback.
+- `windows/Rollback-JPUSD.ps1` — restores the retained prior application version.
+- `.github/workflows/windows-exe.yml` — automatically publishes self-contained win-x64 service and desktop EXEs on relevant pushes to `main`.
 
-## Build
-With .NET 8 SDK on Windows:
-
-```powershell
-dotnet build .\windows\JPUSD.Service\JPUSD.Service.csproj -c Release
-dotnet build .\windows\JPUSD.Desktop\JPUSD.Desktop.csproj -c Release
-```
-
-With Visual Studio C++ workload, matching Windows SDK and WDK:
+## Downloading the EXEs
+Open the repository Actions tab and select the latest **Windows executable package** run. Download the artifact named `JP-USD-Windows-x64-<commit>`. Extract it, open elevated PowerShell in the extracted directory, and run:
 
 ```powershell
-.\windows\Test-WdkEnvironment.ps1
-.\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
+.\Install-JPUSD.ps1
 ```
 
-The WDK workflow requires a dedicated self-hosted runner labelled self-hosted, windows, x64, wdk. The gated release workflow blocks production release until a real virtual-storage driver, INF/CAT package, hardware validation evidence and protected publisher-signing identity exist.
+The workflow artifact is an unsigned CI build. Production signing and release remain gated on a verified publisher certificate, actual driver package and independent hardware-validation evidence.
 
-## Existing reference engine
-Python 3.10+: SQLite WAL/FULL metadata, directory-backed members, whole-file allocation, synchronous replicas, SHA-256 verification, staged writes, transaction journal/reconciliation, loopback management API, guarded device-operation planning and file-backed RAID-5 reference tests.
+## Python file-pool management console
+Run:
 
-See docs/IMPLEMENTATION_STATUS.md, docs/PRODUCTION_RELEASE_GATES.md, docs/WDK_BOOTSTRAP.md, docs/ADMIN_OPERATIONS.md and docs/RAW_DEVICE_SAFETY.md.
+```powershell
+python -m jpstorage.service --host 127.0.0.1 --port 8765
+python -m http.server 8766 --bind 127.0.0.1 --directory ui
+```
+
+Open `http://127.0.0.1:8766` and paste the bearer token from the metadata root's `control.token` file. The loopback API provides member registration, whole-file replica placement, verification, transaction reconciliation and audit-chain validation.
+
+## Reference engine
+SQLite WAL/FULL metadata, whole-file allocation, synchronous file replicas, SHA-256 checks, staged writes, recovery reconciliation, hash-chained audit log and a file-backed RAID-5 WAL reference backend with tests. These are userspace reference components, not a kernel-integrated block-storage implementation.
+
+## Production blockers
+No real Storport/KMDF virtual storage driver, no OS-visible pooled block device, no production block RAID, no Driver Verifier/Static Driver Verifier/HLK or physical hardware validation, no installable signed INF/CAT package, and no Microsoft attestation/WHQL approval. The WDK workflow requires a dedicated self-hosted runner labelled `self-hosted, windows, x64, wdk`; its queued status means that runner is not currently available. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.

@@ -1,6 +1,6 @@
 # Production release gates
 
-A production release is blocked until every gate has objective evidence.
+A production release is blocked until every gate has objective, independently reviewable evidence.
 
 ## Windows SDK and WDK
 - [ ] Dedicated patched Windows build host with pinned Visual Studio, SDK and WDK versions.
@@ -19,12 +19,13 @@ A production release is blocked until every gate has objective evidence.
 - [ ] RAID-5 tolerates one member failure only; it is not a backup.
 - [ ] Raw-device operations enforce identity binding, protected-volume exclusions, verified backup and audit.
 
-## Desktop and installer
-- [ ] Native desktop uses authenticated service API; no arbitrary raw-device writes from UI.
-- [ ] UI/service privilege separation, explicit elevation, ACL review and audit.
-- [ ] Transactional install/upgrade/rollback/uninstall preserves user data.
+## Desktop, operator identity and installer
+- [ ] Operator SID allow-list and client impersonation are reviewed on supported Windows versions.
+- [ ] Native privileged service API has command-level authorization, revalidation, audit and bounded request handling.
+- [ ] Full pool, RAID, health, recovery and device-management desktop workflows.
+- [ ] Transactional install/upgrade/rollback/uninstall preserves application configuration and user data.
 - [ ] Publisher signing identity protected in release secrets/HSM; timestamped signed binaries.
 - [ ] Recovery and compatibility matrix verified.
 
 ## Current verified status
-Repository contains Windows .NET service/WPF inventory prototype, Python file-level pool and file-backed RAID-5 reference backend, and a WDM build-foundation source project with gated build/release automation. The WDM foundation is not a virtual disk or storage driver. Hosted execution here cannot install WDK, run Driver Verifier/HLK, access physical test devices, obtain publisher credentials, or submit a Microsoft signing package. Do not label any build production-ready until every gate is evidenced.
+Repository contains a Windows .NET service/WPF control-plane prototype, an authenticated Python file-level pool reference service, a file-backed RAID-5 reference backend, a WDM build-foundation source project, and automated Windows executable packaging. The WDM foundation is not a virtual disk or storage driver. The WDK workflow currently requires a dedicated self-hosted runner that is not available. Hosted CI cannot perform Driver Verifier/HLK, physical hardware tests, acquire publisher credentials, or submit a Microsoft signing package. Do not label any build production-ready until every gate is evidenced.

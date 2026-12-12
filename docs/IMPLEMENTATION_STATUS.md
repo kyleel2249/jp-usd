@@ -1,32 +1,32 @@
 # Implementation status — 2026-12-12
 
-## Windows-first components present in source
-- .NET 8 Windows Service configured for Windows Service Control Manager.
-- Local named-pipe endpoint with an explicit command allow-list (status, inventory); ACL grants access only to SYSTEM and local Administrators.
-- Fixed, read-only physical-disk discovery through Get-Disk; clients cannot submit arbitrary shell commands.
-- Native WPF desktop inventory/status prototype.
-- Elevated service installer bootstrap; it does not install a kernel driver.
-- WDM x64 foundation project, warnings-as-errors, WDK environment checks and a PowerShell build script. This only exercises the WDK build path; it creates no device object, disk or storage I/O.
-- Windows SDK/WPF build workflow and a separate WDK workflow targeting a dedicated self-hosted Windows runner.
-- Fail-closed tagged release workflow requiring protected signing secrets and installable INF/CAT package files; it blocks while production storage-driver and validation gates remain incomplete.
-- Python file-level pool, SQLite WAL/FULL metadata, whole-file allocation, synchronous replicas, SHA-256 integrity, staged writes, transaction journal/reconciliation.
-- File-backed userspace RAID-5 reference backend with rotating XOR parity, stripe journal, replay and single-member rebuild tests.
-- Guarded device-operation planning with stable identity checks, protected-volume exclusions, backup attestation and audit.
+## Implemented source and automation
+- Windows .NET 8 LocalSystem service with named-pipe access limited to SYSTEM, local Administrators and the exact installing operator SID stored in HKLM\\SOFTWARE\\JPUSD.
+- Per-request named-pipe client impersonation and SID revalidation; arbitrary command execution is not exposed.
+- Native WPF operator identity/status and read-only disk inventory UI.
+- Elevated staged Windows installer, service registration, rollback on failed upgrade, retained previous-version rollback script.
+- GitHub Actions workflow builds self-contained win-x64 single-file service and desktop EXEs and uploads a 30-day artifact on relevant pushes to main.
+- Python loopback management API with bearer token, constant-time comparison, request-size limits, loopback CORS allow-list, member registration, file object placement, verification, recovery and audit endpoints.
+- Python transactional file-pool reference engine with SQLite WAL/FULL, whole-file replicas, streaming SHA-256, staging, directory sync on POSIX, expected-replica metadata and interrupted transaction reconciliation.
+- Hash-chained audit log with verification; append fails closed if existing chain integrity is broken.
+- File-backed RAID-5 reference engine with rotating XOR parity, stripe WAL replay and single-member reconstruction/rebuild tests.
+- Guarded raw-device operation planning with exact identity, backup evidence, protected-volume exclusions, and firmware package validation only.
+- Python unit tests for engine, RAID-5, device safety, audit chain and authenticated local API.
 
-## Privileged access boundary
-The Windows service is configured to run as LocalSystem and its named pipe permits SYSTEM and local Administrators. This provides an administrative control-plane security boundary, not unrestricted raw-device write capability. Current commands are status and read-only inventory. Privileged mutation APIs are not enabled until the actual block backend, identity binding, transaction/recovery guarantees and destructive-operation safeguards exist. Administrative access must remain explicit, authenticated, audited and constrained around boot/system/pagefile and otherwise protected volumes.
+## Operator access
+The installer authorizes the Windows SID of the account running the elevated installer. The service runs as LocalSystem and brokers only explicit commands to that SID; the user does not need direct access to SYSTEM. This does not add the account to the Windows Administrators group. Native service operations currently remain identity/status/inventory only. Administrative raw-device mutations are not enabled.
 
-## Not production-complete / not validated
-- No Storport virtual miniport or KMDF virtual-disk driver; no OS-visible unified virtual block device.
-- The WDM foundation is not an installable storage driver; no INF/CAT package is produced.
-- No kernel-integrated block RAID, production parity engine, quorum, snapshots or crash-consistent block recovery.
-- RAID-5 is file-backed reference/test code, not a production block device; device-level flush/FUA ordering, write-hole protections, fencing, multipath and full degraded-mode/error semantics remain unvalidated.
-- Windows service exposes only status and read-only inventory; no block allocation, pool mutation, driver IOCTL or recovery control plane.
-- WPF client lacks pool, RAID, health, recovery and device-action workflows.
-- WDK build has not been confirmed on a dedicated WDK runner; Driver Verifier, Static Driver Verifier, HLK, kernel debugging, power-cut, surprise-removal, soak and physical hardware tests have not been executed.
-- Production publisher signing, Microsoft attestation/WHQL, signed installable driver package, signed MSI/installer, rollback and secure update have not been completed.
-- No generic firmware flasher or unrestricted destructive raw-device executor.
-- Live trading integration remains absent and isolated.
+## Not production-complete or validated
+- No real Storport/KMDF virtual storage driver and no OS-visible pooled virtual block device. The WDM foundation source is not a storage driver and does not create a device.
+- No kernel-integrated block pooling, production block RAID/parity, flush/FUA correctness, power-fail atomicity or block recovery.
+- Python pool is a file-level userspace reference engine; its recovery and journal tests are not proof of production durability across arbitrary hardware/OS crashes.
+- Native service has no pool mutation API and WPF UI has no complete native pool/RAID/recovery/device-management workflows.
+- WDK build has not run: workflow is queued because the dedicated self-hosted WDK runner is not available.
+- Driver Verifier, Static Driver Verifier, HLK, kernel debugging, power-loss, surprise-removal, soak and physical device compatibility testing have not run.
+- No installable storage driver INF/CAT package, publisher-signed kernel driver, Microsoft attestation/WHQL, signed MSI, secure updater or certification evidence.
+- GitHub Windows EXE artifact is an unsigned CI package, not a production-signed installer.
+- No generic firmware flasher or unrestricted raw-disk destructive executor.
+- Live trading workloads remain isolated; no trading app or broker integration is present.
 
 ## Release rule
-No production deployment until the driver, service, UI, RAID/recovery and installer pass the evidence-based gates in docs/PRODUCTION_RELEASE_GATES.md. Never present prototypes or unsigned artifacts as production-ready. The WDK workflow requires a maintained, isolated self-hosted runner labelled self-hosted, windows, x64, wdk; GitHub-hosted Windows runners are not assumed to contain WDK.
+No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.md is evidenced. Never install the WDM foundation as a storage driver or describe it as a virtual disk.

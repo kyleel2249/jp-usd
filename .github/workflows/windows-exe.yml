@@ -44,6 +44,7 @@ jobs:
         shell: powershell
         run: |
           Copy-Item windows/Install-JPUSD.ps1 artifacts/package/Install-JPUSD.ps1
+          Copy-Item windows/Rollback-JPUSD.ps1 artifacts/package/Rollback-JPUSD.ps1
           Copy-Item README.md artifacts/package/README.md
           if (-not (Test-Path artifacts/package/service/JPUSD.Service.exe)) { throw 'Published service EXE missing.' }
           if (-not (Test-Path artifacts/package/desktop/JPUSD.Desktop.exe)) { throw 'Published desktop EXE missing.' }

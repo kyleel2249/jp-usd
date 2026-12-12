@@ -12,6 +12,7 @@ $parent=Split-Path -Parent $InstallRoot
 New-Item -ItemType Directory -Force -Path $parent | Out-Null
 $stage="$InstallRoot.__staging_$([guid]::NewGuid().ToString('N'))"
 $backup="$InstallRoot.__rollback_$([guid]::NewGuid().ToString('N'))"
+$rollbackRoot="$InstallRoot.rollback"
 $hadInstall=Test-Path $InstallRoot
 $newInstallActivated=$false
 $serviceExists=[bool](Get-Service -Name $serviceName -ErrorAction SilentlyContinue)
@@ -37,7 +38,8 @@ try {
     New-Item -Path 'HKLM:\SOFTWARE\JPUSD' -Force | Out-Null
     New-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -Value $operatorSid -PropertyType String -Force | Out-Null
     Start-Service -Name $serviceName
-    if ($backup -and (Test-Path $backup)) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    if (Test-Path $rollbackRoot) { Remove-Item -LiteralPath $rollbackRoot -Recurse -Force }
+    if (Test-Path $backup) { Move-Item -LiteralPath $backup -Destination $rollbackRoot }
     Write-Host "JP-USD installed. Signed-in operator SID $operatorSid is authorized for the service control pipe."
     Write-Host "Desktop: $(Join-Path $InstallRoot 'desktop\JPUSD.Desktop.exe')"
     Write-Host 'Current service capabilities: identity, status and read-only inventory. No virtual disk driver is installed.'

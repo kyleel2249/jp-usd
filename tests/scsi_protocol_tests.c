@@ -14,6 +14,47 @@ static void PutBe16(uint8_t* p, uint16_t v) {
     p[1] = (uint8_t)v;
 }
 
+
+static uint32_t NextRandom(uint32_t* state) {
+    *state = (*state * 1664525u) + 1013904223u;
+    return *state;
+}
+
+static void FuzzParserDeterministically(void) {
+    uint32_t seed = 0x4A505553u;
+    uint8_t cdb[32];
+    for (uint32_t iteration = 0; iteration < 250000u; ++iteration) {
+        size_t length = (size_t)(NextRandom(&seed) % (uint32_t)sizeof(cdb));
+        uint64_t capacity = (uint64_t)(NextRandom(&seed) % 100000u) + 1u;
+        uint32_t blockBytes = NextRandom(&seed) % 65537u;
+        uint32_t maxBytes = NextRandom(&seed) % (4u * 1024u * 1024u);
+        JPUSD_SCSI_REQUEST request;
+        for (size_t i = 0; i < sizeof(cdb); ++i)
+            cdb[i] = (uint8_t)NextRandom(&seed);
+        JPUSD_SCSI_PARSE_STATUS status = JpusdScsiParseCdb(
+            cdb, length, capacity, blockBytes, maxBytes, &request);
+        assert(status >= JpusdScsiParseOk && status <= JpusdScsiParseTransferTooLarge);
+        if (status == JpusdScsiParseOk) {
+            assert(request.Operation != JpusdScsiInvalid);
+            assert(request.TransferBytes <= maxBytes);
+            if (request.Operation == JpusdScsiRead || request.Operation == JpusdScsiWrite) {
+                assert(request.StartingLba <= capacity);
+                assert((uint64_t)request.BlockCount <= capacity - request.StartingLba);
+                assert(blockBytes != 0 || request.BlockCount == 0);
+            } else {
+                assert(request.StartingLba == 0);
+                assert(request.BlockCount == 0);
+                assert(request.TransferBytes == 0);
+            }
+        } else {
+            assert(request.Operation == JpusdScsiInvalid);
+            assert(request.StartingLba == 0);
+            assert(request.BlockCount == 0);
+            assert(request.TransferBytes == 0);
+        }
+    }
+}
+
 int main(void) {
     JPUSD_SCSI_REQUEST r;
     uint8_t read10[10] = {0x28};
@@ -57,6 +98,7 @@ int main(void) {
     inquiry[1] = 0x02; /* EVPD is not implemented. */
     assert(JpusdScsiParseCdb(inquiry, sizeof(inquiry), 1000, 512, 1024 * 1024, &r) == JpusdScsiParseInvalidField);
 
-    puts("JPUSD SCSI CDB parser tests passed.");
+    FuzzParserDeterministically();
+    puts("JPUSD SCSI CDB parser tests passed (250,000 deterministic fuzz cases).");
     return 0;
 }

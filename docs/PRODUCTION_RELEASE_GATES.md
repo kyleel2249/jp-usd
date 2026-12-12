@@ -9,7 +9,8 @@ A production release is blocked until every gate has objective, independently re
 - [x] Bounded `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` status callback and versioned wire-layout host tests compile and pass WDK Universal ApiValidator; no service-side device discovery/client or bulk I/O transport exists yet.
 - [x] Storport VMiniport selected; a separate WDK project registers the documented virtual-adapter callbacks and fails requests closed while no backend is attached.
 - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
-- [ ] Lab INF/CAT package generated and validated; production INF/CAT package reviewed and signed.
+- [x] Lab-only INF/CAT generated; WDK DPVerifier and Inf2Cat signability pass. Explicit InfVerif `/w` and `/h` runs are now part of the next WDK build.
+- [ ] Production INF/CAT package reviewed, signed and tested on the supported OS matrix.
 - [ ] CodeQL Windows-driver query pack analysis passes and SARIF evidence is archived.
 - [ ] Static Driver Verifier: unavailable in the pinned WDK 10.0.28000 package because Microsoft retired SDV for WDK builds newer than 26017; use CodeQL as the current static-analysis path.
 - [ ] Driver Verifier with Storport Verification on isolated sacrificial systems; kernel crash dumps triaged.

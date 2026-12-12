@@ -54,6 +54,26 @@ class Raid5Tests(unittest.TestCase):
             with self.assertRaisesRegex(RaidError, "degraded"):
                 array.write_block(0, b"overwrite")
 
+    def test_parity_verification_detects_corruption_and_refuses_degraded_scrub(self):
+        from jpstorage.raid5 import RaidError
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            members = [root / f"member-{i}.bin" for i in range(3)]
+            array = Raid5Array(members, 512)
+            array.write_block(0, b"parity verification")
+            self.assertEqual(array.verify_parity(), {
+                "stripes_checked": 1, "mismatches": [], "consistent": True
+            })
+
+            members[2].write_bytes(bytes(512))
+            result = array.verify_parity()
+            self.assertFalse(result["consistent"])
+            self.assertEqual(result["mismatches"], [{"stripe": 0, "parity_member": 2}])
+
+            members[0].unlink()
+            with self.assertRaisesRegex(RaidError, "members are missing"):
+                array.verify_parity()
+
     def test_wal_replay(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); members=[root/f"m{i}" for i in range(3)]

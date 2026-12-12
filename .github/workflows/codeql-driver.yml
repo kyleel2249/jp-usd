@@ -38,7 +38,7 @@ jobs:
           languages: cpp
           build-mode: manual
           queries: security-extended
-          packs: microsoft/windows-drivers@1.10.0
+          packs: microsoft/windows-drivers@1.10.0,microsoft/cpp-queries@0.0.5
       - name: Build WDM and Storport driver sources under CodeQL tracing
         shell: powershell
         run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64

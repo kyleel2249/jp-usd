@@ -11,7 +11,7 @@ The worker is disabled unless all four machine environment variables are set. An
 - JPUSD_CAPACITY_BYTES: exact capacity in bytes.
 - JPUSD_BLOCK_SIZE: 512 or 4096.
 
-On Windows, the backing path must be a local drive-letter path; device namespaces, volume namespaces and UNC paths are rejected. The backing file is created only when the configured path does not exist. An existing file must have exactly the configured length; it is never resized. The .wal sidecar is exclusively opened. Do not point this lab worker at a user document, system volume, physical-device namespace, or production data.
+On Windows, the backing path must be a local drive-letter path beneath ProgramData\\JPUSD\\Lab; device namespaces, volume namespaces, UNC paths and reparse-point lab directories/files are rejected. The backing file is created only when the configured path does not exist. An existing file must have exactly the configured length; it is never resized. The .wal sidecar is exclusively opened. Do not point this lab worker at a user document, system volume, physical-device namespace, or production data.
 
 ## Data path
 

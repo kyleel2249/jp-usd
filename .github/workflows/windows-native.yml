@@ -1,0 +1,20 @@
+name: Windows native build
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**']
+  pull_request:
+    paths: ['windows/**']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build Windows service
+        run: dotnet build windows/JPUSD.Service/JPUSD.Service.csproj -c Release
+      - name: Build WPF desktop
+        run: dotnet build windows/JPUSD.Desktop/JPUSD.Desktop.csproj -c Release

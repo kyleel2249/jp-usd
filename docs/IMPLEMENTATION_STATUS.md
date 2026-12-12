@@ -31,3 +31,9 @@ The installer authorizes the Windows SID of the account running the elevated ins
 
 ## Release rule
 No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.md is evidenced. Never install the WDM foundation as a storage driver or describe it as a virtual disk.
+
+## Cross-device capacity pooling requirement (2026-12-12)
+- Architecture and safety requirements are documented in `docs/CROSS_DEVICE_CAPACITY_POOLING.md`.
+- The requested "move unallocated partitions from other physical drives and merge them" is implemented as a design requirement for logical extent aggregation across independent physical members. Unallocated sectors remain on their original devices; a virtual block address map aggregates them. Physical sector ranges cannot literally be moved between unrelated disks.
+- Not implemented yet: Windows physical-disk unallocated-region discovery and stable-identity reservation; durable physical block backend; persistent extent map integrated with Storport; asynchronous SRB READ/WRITE/flush path; production redundancy/rebuild; end-to-end recovery; hardware validation; signed release and Microsoft certification.
+- The design explicitly separates simple spanning (no fault tolerance) from mirror/parity layouts and requires member identity, protected-volume exclusions, fresh revalidation, backup evidence, transaction journaling and audit before destructive range operations.

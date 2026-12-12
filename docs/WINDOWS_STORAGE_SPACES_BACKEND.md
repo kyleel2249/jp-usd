@@ -31,6 +31,12 @@ disk that is not RAW. Creation errors are surfaced for operator inspection; the
 script does not silently delete partially created Storage Spaces objects.
 
 
+# Start a guarded evacuation/removal for a member (must have sufficient remaining pool capacity).
+.\StorageSpacesBackend.ps1 -Action Evacuate -Execute -AcknowledgeDataLoss -Confirm -PoolName "JPUSD-Shared" -VirtualDiskUniqueId "physical-disk-unique-id" -ConfirmPhysicalDiskUniqueIds @("physical-disk-unique-id")
+
+# Monitor the migration/rebuild job until it completes before disconnecting hardware.
+.\StorageSpacesBackend.ps1 -Action Jobs
+
 # Monitor and repair a degraded Windows virtual disk.
 .\StorageSpacesBackend.ps1 -Action Jobs
 .\StorageSpacesBackend.ps1 -Action Repair -Execute -Confirm -VirtualDiskUniqueId "virtual-disk-unique-id"

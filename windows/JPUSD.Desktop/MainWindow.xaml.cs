@@ -65,8 +65,9 @@ public partial class MainWindow : Window
             var tokenPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".jp-usd", "control.token");
             if (!await IsPoolApiAvailable())
             {
-                Process.Start(new ProcessStartInfo(poolExe) { UseShellExecute = false, CreateNoWindow = true })
-                    ?? throw new IOException("Could not start the file-pool service.");
+                var poolProcess = Process.Start(new ProcessStartInfo(poolExe) { UseShellExecute = false, CreateNoWindow = true });
+                if (poolProcess is null) throw new IOException("Could not start the file-pool service.");
+                poolProcess.Dispose();
                 var ready = false;
                 for (var attempt = 0; attempt < 40; attempt++)
                 {

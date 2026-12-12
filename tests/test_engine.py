@@ -25,9 +25,13 @@ class EngineTests(unittest.TestCase):
   self.assertTrue(self.e.status()["audit"]["valid"])
  def test_recovery_reconstructs_replica_metadata_after_rename(self):
   o=self.e.put("recoverable",self.src,2)
-  with sqlite3.connect(self.e.db_path) as db:
+  db=sqlite3.connect(self.e.db_path)
+  try:
    db.execute("DELETE FROM replicas WHERE object_id=? AND member_id=(SELECT id FROM members WHERE path=?)",(o["id"],str(self.b.resolve())))
    db.execute("UPDATE objects SET state='PREPARING' WHERE id=?",(o["id"],))
+   db.commit()
+  finally:
+   db.close()
   result=self.e.recover()
   self.assertEqual(result["reconciled"],1)
   recovered=next(x for x in self.e.list_objects() if x["id"]==o["id"])
@@ -35,10 +39,14 @@ class EngineTests(unittest.TestCase):
   self.assertTrue(self.e.verify(o["id"])["healthy"])
  def test_recovery_keeps_object_degraded_below_replica_requirement(self):
   o=self.e.put("degraded",self.src,2)
-  with sqlite3.connect(self.e.db_path) as db:
+  db=sqlite3.connect(self.e.db_path)
+  try:
    rel=db.execute("SELECT relpath FROM replicas WHERE object_id=? AND member_id=(SELECT id FROM members WHERE path=?)",(o["id"],str(self.b.resolve()))).fetchone()[0]
    db.execute("DELETE FROM replicas WHERE object_id=? AND member_id=(SELECT id FROM members WHERE path=?)",(o["id"],str(self.b.resolve())))
    db.execute("UPDATE objects SET state='PREPARING' WHERE id=?",(o["id"],))
+   db.commit()
+  finally:
+   db.close()
   (self.b/rel).unlink()
   self.e.recover()
   recovered=next(x for x in self.e.list_objects() if x["id"]==o["id"])

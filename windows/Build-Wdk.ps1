@@ -31,7 +31,7 @@ foreach ($project in $projects) {
     $packageFiles = @()
     if ($project.Name -like 'Storport*') {
         foreach ($extension in @('.inf','.cat')) {
-            $packageFile = Join-Path (Split-Path -Parent $project.Output) ("JPUSD.Storport.Lab" + $extension)
+            $packageFile = Join-Path (Join-Path (Split-Path -Parent $project.Output) "JPUSD.Storport") ("JPUSD.Storport.Lab" + $extension)
             if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
                 throw "Expected lab driver package file missing: $packageFile"
             }

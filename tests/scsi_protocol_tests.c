@@ -28,14 +28,14 @@ int main(void) {
     assert(JpusdScsiParseCdb(read10,sizeof(read10),1000,512,1024,&r)==JpusdScsiParseTransferTooLarge);
 
     assert(JpusdScsiParseCdb(read10,9,1000,512,1024*1024,&r)==JpusdScsiParseBadLength);
-    uint8_t unknown[6]={0xFF};
+    read10[1]=0x08;\n    assert(JpusdScsiParseCdb(read10,sizeof(read10),1000,512,1024*1024,&r)==JpusdScsiParseInvalidField);\n    read10[1]=0;\n\n    uint8_t unknown[6]={0xFF};
     assert(JpusdScsiParseCdb(unknown,sizeof(unknown),1000,512,1024*1024,&r)==JpusdScsiParseUnsupported);
 
     uint8_t tur[6]={0x00};
     assert(JpusdScsiParseCdb(tur,sizeof(tur),1000,512,1024*1024,&r)==JpusdScsiParseOk);
     assert(r.Operation==JpusdScsiTestUnitReady && r.TransferBytes==0);
 
-    uint8_t inquiry[6]={0x12};
+    uint8_t flush10[10]={0x35};\n    assert(JpusdScsiParseCdb(flush10,sizeof(flush10),1000,512,1024*1024,&r)==JpusdScsiParseOk);\n    flush10[3]=1;\n    assert(JpusdScsiParseCdb(flush10,sizeof(flush10),1000,512,1024*1024,&r)==JpusdScsiParseInvalidField);\n\n    uint8_t inquiry[6]={0x12};
     assert(JpusdScsiParseCdb(inquiry,sizeof(inquiry),1000,512,1024*1024,&r)==JpusdScsiParseOk);
     inquiry[1]=0x02;
     assert(JpusdScsiParseCdb(inquiry,sizeof(inquiry),1000,512,1024*1024,&r)==JpusdScsiParseInvalidField);

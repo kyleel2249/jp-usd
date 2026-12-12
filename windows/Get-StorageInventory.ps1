@@ -11,6 +11,13 @@ function Get-SafeProperty($Object, [string]$Name) {
     return $null
 }
 
+$legacyMedia = @{}
+try {
+    foreach ($device in (Get-CimInstance -ClassName Win32_DiskDrive -ErrorAction Stop)) {
+        $legacyMedia[[int]$device.Index] = [string]$device.MediaType
+    }
+} catch { $inventoryWarning = "Win32_DiskDrive media classification unavailable: $($_.Exception.Message)" }
+
 $inventory = [ordered]@{
     collectedAtUtc = [DateTime]::UtcNow.ToString("o")
     computerName = $env:COMPUTERNAME
@@ -20,6 +27,7 @@ $inventory = [ordered]@{
     volumes = @()
     warnings = @()
 }
+if ($inventoryWarning) { $inventory.warnings += $inventoryWarning }
 
 try {
     foreach ($d in (Get-Disk -ErrorAction Stop)) {
@@ -38,7 +46,7 @@ try {
             isSystem = $d.IsSystem
             isReadOnly = $d.IsReadOnly
             isOffline = $d.IsOffline
-            isRemovable = Get-SafeProperty $d 'IsRemovable'
+            isRemovable = if ($legacyMedia.ContainsKey([int]$d.Number) -and $legacyMedia[[int]$d.Number] -match 'Removable') { $true } elseif ($legacyMedia.ContainsKey([int]$d.Number) -and $legacyMedia[[int]$d.Number] -match 'Fixed') { $false } else { Get-SafeProperty $d 'IsRemovable' }
             operationalStatus = @($d.OperationalStatus | ForEach-Object { [string]$_ })
         }
     }

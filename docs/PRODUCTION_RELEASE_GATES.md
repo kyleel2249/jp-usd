@@ -42,3 +42,15 @@ The Python RAID-5 reference engine now uses versioned checksummed WAL records, v
 The CodeQL workflow uses the v4 pack-registry input and the Microsoft Windows-driver must-fix suite. The Windows-driver suite requires `microsoft/cpp-queries@0.0.5`; omitting it caused pack resolution failure, while running its full default suite hit unsupported `Table` query metadata. The workflow now includes only the dependency's `Diagnostics` suite, avoiding the incompatible full suite while satisfying the driver pack dependency. The corrected analysis run is pending. Static Driver Verifier is retired and absent from the pinned WDK; Microsoft identifies CodeQL as the primary static analysis tool.
 
 Driver Verifier/Storport Verification, HLK, physical hardware and power-loss tests require an isolated dedicated Windows test environment. Publisher signing and Microsoft attestation/WHQL require signing credentials and submission access. The installer does not install the lab miniport. Do not label any build production-ready until every gate is evidenced.
+
+## Cross-device capacity aggregation
+- [x] Logical aggregation semantics and safety architecture documented in `docs/CROSS_DEVICE_CAPACITY_POOLING.md`.
+- [ ] Discover unallocated extents across physical disks using stable hardware identity and current partition-table generation.
+- [ ] Reserve eligible extents transactionally without touching neighboring partitions or protected volumes.
+- [ ] Persist a versioned virtual-LBA-to-member-LBA extent map with redundant metadata and generation fencing.
+- [ ] Integrate extent mapping with the Storport block backend and prove durable READ/WRITE/flush behavior.
+- [ ] Validate heterogeneous SATA HDD, SATA SSD, NVMe and USB members, including sector-size and hot-plug differences, on physical Windows hardware.
+- [ ] Verify evacuation-before-removal, degraded behavior, rebuild and recovery after member loss.
+- [ ] Independently verify that aggregate capacity, redundancy overhead and failure-domain reporting are accurate.
+
+A pool that spans disks without mirror/parity protection has no fault tolerance. Loss of a member can make all or part of the virtual disk unavailable. Multiple partitions on one physical disk do not constitute independent RAID failure domains.

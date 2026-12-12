@@ -32,8 +32,11 @@ The miniport must register as a virtual adapter using the Storport-supported vir
    - Never block in a Storport callback on filesystem or pageable work. Use the documented Storport execution model and legal IRQL for every operation.
    - Record counters and bounded ETW diagnostics without logging payload data or secrets.
 
-4. **Block backend**
-   - Introduce a versioned, authenticated, bounded kernel-to-service protocol only after choosing a supported Windows mechanism and proving its lifetime, security and crash behavior. A kernel driver must never trust a user-mode service merely because it is LocalSystem.
+4. **Block backend and service transport**
+   - Storport VMiniport service notifications will use the documented `HwProcessServiceRequest` / `IOCTL_MINIPORT_PROCESS_SERVICE_IRP` reverse-callback mechanism only for bounded control/notification work. Microsoft documents that this callback runs at PASSIVE_LEVEL and that the miniport completes the pending IRP with `StorPortCompleteServiceIrp`; `HwCompleteServiceIrp` must drain pending IRPs during adapter removal.
+   - Do not assume that the reverse-callback IOCTL is, by itself, a complete bulk block-I/O transport or a general-purpose completion channel. The service protocol must be separately specified, versioned, authenticated, bounded, cancellation-aware and tested for service death, adapter removal and machine crash before it can carry READ/WRITE payloads.
+   - Any data-plane design must use documented Windows driver interfaces, bounded nonpaged queues, stable request IDs, generation fencing and exactly-once completion. Do not hold Storport locks while waiting for user mode; never wait synchronously for service I/O in `HwStartIo`.
+   - A separate control-device/transport component may be evaluated for the block data path, but it must have a documented ownership/lifetime model and an independent threat review before adoption. A kernel driver must never trust a user-mode service merely because it is LocalSystem.
    - Backend contract: read blocks, write blocks, flush, query geometry/capabilities, report health, freeze/quiesce, recover and detach.
    - Every request carries a volume generation and transaction sequence; stale-generation I/O is rejected.
    - Backend durability contract must specify ordering, flush barriers, FUA mapping (if advertised), torn-write behavior, journal commit points and recovery after either process or machine crash.
@@ -85,3 +88,12 @@ The current `windows/JPUSD.Driver/JPUSD.Driver.c` is a WDM no-device foundation:
 - [SCSI_REQUEST_BLOCK](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/storport/ns-storport-_scsi_request_block): request structure and supported SRB function semantics.
 
 These references define the Windows interface contract. They do not constitute implementation or test evidence for JP-USD.
+
+
+## Additional Microsoft transport references
+
+- [HwProcessServiceRequest](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/storport/nc-storport-hw_process_service_request): PASSIVE_LEVEL reverse-callback entry point and completion through StorPortCompleteServiceIrp.
+- [HwCompleteServiceIrp](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/storport/nc-storport-hw_complete_service_irp): adapter-removal callback for completing outstanding reverse-callback IRPs.
+- [IOCTL_MINIPORT_PROCESS_SERVICE_IRP](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddscsi/ni-ntddscsi-ioctl_miniport_process_service_irp): caller-supplied user-defined input/output buffer contract.
+
+The reverse-callback mechanism is not represented as a proven bulk READ/WRITE transport. The separate data path remains an open implementation and validation gate.

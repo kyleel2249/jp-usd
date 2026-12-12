@@ -85,6 +85,26 @@ class ExtentBlockPoolTests(unittest.TestCase):
             pool.remove_member("member-a")
             self.assertTrue(source.exists(), "member removal must not delete backing data")
 
+    def test_evacuation_keeps_source_mapping_when_destination_verification_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pool = ExtentBlockPool(root / "metadata", extent_bytes=4096)
+            source = ExtentBlockPool.create_member_image(root / "source.bin", 4096)
+            target = ExtentBlockPool.create_member_image(root / "target.bin", 4096)
+            pool.add_member("source", source)
+            pool.add_member("target", target)
+            pool.allocate(max_bytes=4096)
+            payload = b"V" * 4096
+            pool.write(0, payload)
+            device = pool._device_for("target")
+            original_read = device.read
+            device.read = lambda offset, length: b"X" * length
+            with self.assertRaises(BlockPoolError):
+                pool.evacuate_member("source")
+            device.read = original_read
+            self.assertEqual(pool.mapping()[0]["member_id"], "source")
+            self.assertEqual(pool.read(0, 4096), payload)
+
     def test_member_wal_is_replayed_through_extent_mapping(self):
         self.pool.allocate()
         device = self.pool._device_for("disk-a")

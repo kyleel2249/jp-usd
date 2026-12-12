@@ -1,3 +1,4 @@
+using System.IO;
 using System.IO.Pipes;
 using System.Security.Principal;
 using System.Text;
@@ -36,5 +37,5 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { Footer.Text = "Inventory failed: " + ex.Message; }
     }
-    private static Dictionary<string, string?> ToRow(JsonElement element) => element.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString());
+    private static Dictionary<string, string?> ToRow(JsonElement element) => element.EnumerateObject().ToDictionary(p => p.Name, p => (string?)p.Value.ToString());
 }

@@ -35,7 +35,9 @@
       <AdditionalOptions>/kernel %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>storport.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- Storport supplies the miniport framework; ntoskrnl supplies the
+           documented kernel primitives used by the adapter lifecycle. -->
+      <AdditionalDependencies>storport.lib;ntoskrnl.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/INTEGRITYCHECK %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>

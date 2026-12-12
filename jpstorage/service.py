@@ -16,7 +16,7 @@ from . import maintenance
 from .engine import StorageEngine
 from .topology import StorageTopologyCatalog
 
-MAX_BODY_BYTES = 64 * 1024
+MAX_BODY_BYTES = 2 * 1024 * 1024
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 

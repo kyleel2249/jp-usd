@@ -38,6 +38,7 @@ try {
             isSystem = $d.IsSystem
             isReadOnly = $d.IsReadOnly
             isOffline = $d.IsOffline
+            isRemovable = Get-SafeProperty $d 'IsRemovable'
             operationalStatus = @($d.OperationalStatus | ForEach-Object { [string]$_ })
         }
     }

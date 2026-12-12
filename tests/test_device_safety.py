@@ -105,9 +105,6 @@ class DeviceSafetyTests(unittest.TestCase):
             )
 
 
-if __ (False) else None:
-    pass
-
 
 if __name__ == "__main__":
     unittest.main()

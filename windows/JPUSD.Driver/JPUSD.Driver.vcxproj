@@ -30,7 +30,7 @@
   <ClCompile><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><SDLCheck>true</SDLCheck><PreprocessorDefinitions>_AMD64_;AMD64;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/kernel %(AdditionalOptions)</AdditionalOptions></ClCompile>
   <Link><AdditionalOptions>/INTEGRITYCHECK %(AdditionalOptions)</AdditionalOptions></Link>
 </ItemDefinitionGroup>
-<ItemGroup><ClCompile Include="JPUSD.Driver.c" /></ItemGroup>
+<ItemGroup><ClCompile Include="JPUSD.Driver.c" /><ClCompile Include="JPUSD.ScsiProtocol.c" /></ItemGroup>
 <ItemGroup>
   <PackageReference Include="Microsoft.Windows.WDK.x64" Version="10.0.28000.2526" />
   <PackageReference Include="Microsoft.Windows.SDK.CPP.x64" Version="10.0.28000.1839" />

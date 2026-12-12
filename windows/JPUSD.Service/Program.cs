@@ -11,6 +11,7 @@ using Microsoft.Win32;
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "JP-USD Storage Service");
 builder.Services.AddHostedService<PipeWorker>();
+builder.Services.AddHostedService<StorportBlockWorker>();
 await builder.Build().RunAsync();
 
 sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService

@@ -165,6 +165,10 @@ int main(void)
     attach();
     JpusdHwAdapterControl(&X, ScsiStopAdapter, 0);
     CHECK(!StorPortTestTimerArmed(X.TimerHandle) && X.SessionId == 0);
+    JpusdHwAdapterControl(&X, ScsiRestartAdapter, 0);
+    CHECK(StorPortTestTimerArmed(X.TimerHandle));
+    JpusdHwAdapterControl(&X, ScsiStopAdapter, 0);
+    CHECK(!StorPortTestTimerArmed(X.TimerHandle));
     JpusdHwFreeAdapterResources(&X);
 
     if (failures) { printf("%d failure(s)\n", failures); return 1; }

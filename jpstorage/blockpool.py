@@ -162,9 +162,23 @@ class ExtentBlockPool:
             logical = db.execute(
                 "SELECT COALESCE(MAX(logical_start + length),0) AS end FROM extents WHERE state='ACTIVE'"
             ).fetchone()["end"]
-            remaining = max_bytes if max_bytes is not None else 2**63 - 1
-            if remaining <= 0 or remaining % 512:
-                raise ValueError("max_bytes must be positive and sector aligned")
+            sector_row = db.execute(
+                "SELECT COALESCE(MAX(sector_size),512) AS n FROM members"
+            ).fetchone()
+            logical_sector = int(sector_row["n"])
+            # Use the largest member sector as the virtual device's alignment.
+            # The previous 2**63-1 sentinel was not sector aligned and caused
+            # every default allocation to fail before creating its first extent.
+            if max_bytes is None:
+                remaining = ((2**63 - 1) // logical_sector) * logical_sector
+            else:
+                if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
+                    raise ValueError("max_bytes must be a positive integer")
+                remaining = max_bytes
+            if remaining <= 0 or remaining % logical_sector:
+                raise ValueError(
+                    f"max_bytes must be positive and aligned to {logical_sector} bytes"
+                )
             added = 0
             created = []
             members = db.execute("SELECT * FROM members WHERE online=1 ORDER BY member_id").fetchall()

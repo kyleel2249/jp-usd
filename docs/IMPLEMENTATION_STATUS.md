@@ -3,24 +3,24 @@
 ## Implemented source and automation
 - Windows .NET 8 LocalSystem service with named-pipe access limited to SYSTEM, local Administrators and the exact installing operator SID stored in HKLM\\SOFTWARE\\JPUSD.
 - Per-request named-pipe client impersonation and SID revalidation; arbitrary command execution is not exposed.
-- Native WPF operator identity/status and read-only disk inventory UI.
-- Elevated staged Windows installer, service registration, rollback on failed upgrade, retained previous-version rollback script.
-- GitHub Actions workflow builds self-contained win-x64 single-file service and desktop EXEs and uploads a 30-day artifact on relevant pushes to main.
-- Python loopback management API with bearer token, constant-time comparison, request-size limits, loopback CORS allow-list, member registration, file object placement, verification, recovery and audit endpoints.
-- Python transactional file-pool reference engine with SQLite WAL/FULL, whole-file replicas, streaming SHA-256, staging, directory sync on POSIX, expected-replica metadata and interrupted transaction reconciliation.
+- Native WPF operator UI for identity/status, read-only disk inventory and launch of the bundled file-pool console.
+- Elevated staged Windows installer, service registration, rollback on failed upgrade and retained previous-version rollback script.
+- GitHub Actions workflow builds self-contained win-x64 single-file Windows service and desktop EXEs plus a bundled PyInstaller file-pool service EXE; it uploads a 30-day ZIP artifact on relevant pushes to main.
+- Python loopback management API with bearer token, constant-time comparison, request-size limits, loopback CORS allow-list, embedded static console, member registration, file object placement, verification, recovery and audit endpoints.
+- Python transactional file-pool reference engine with SQLite WAL/FULL, whole-file replicas, streaming SHA-256, staging, POSIX directory sync, expected-replica metadata and interrupted transaction reconciliation.
 - Hash-chained audit log with verification; append fails closed if existing chain integrity is broken.
 - File-backed RAID-5 reference engine with rotating XOR parity, stripe WAL replay and single-member reconstruction/rebuild tests.
-- Guarded raw-device operation planning with exact identity, backup evidence, protected-volume exclusions, and firmware package validation only.
+- Guarded raw-device operation planning with exact identity, backup evidence, protected-volume exclusions and firmware package validation only.
 - Python unit tests for engine, RAID-5, device safety, audit chain and authenticated local API.
 
 ## Operator access
-The installer authorizes the Windows SID of the account running the elevated installer. The service runs as LocalSystem and brokers only explicit commands to that SID; the user does not need direct access to SYSTEM. This does not add the account to the Windows Administrators group. Native service operations currently remain identity/status/inventory only. Administrative raw-device mutations are not enabled.
+The installer authorizes the Windows SID of the account running the elevated installer. The service runs as LocalSystem and brokers only explicit commands to that SID; the user does not need direct access to SYSTEM. This does not add the account to the Windows Administrators group. Native service operations currently remain identity/status/inventory only. File-pool operations run as the signed-in user through the separate token-authenticated Python service. Administrative raw-device mutations are not enabled.
 
 ## Not production-complete or validated
 - No real Storport/KMDF virtual storage driver and no OS-visible pooled virtual block device. The WDM foundation source is not a storage driver and does not create a device.
 - No kernel-integrated block pooling, production block RAID/parity, flush/FUA correctness, power-fail atomicity or block recovery.
-- Python pool is a file-level userspace reference engine; its recovery and journal tests are not proof of production durability across arbitrary hardware/OS crashes.
-- Native service has no pool mutation API and WPF UI has no complete native pool/RAID/recovery/device-management workflows.
+- Python pool is a file-level userspace reference engine; recovery and journal tests are not proof of production durability across arbitrary hardware/OS crashes.
+- Native service has no pool mutation API and WPF UI has no complete native RAID/health/recovery/raw-device workflows.
 - WDK build has not run: workflow is queued because the dedicated self-hosted WDK runner is not available.
 - Driver Verifier, Static Driver Verifier, HLK, kernel debugging, power-loss, surprise-removal, soak and physical device compatibility testing have not run.
 - No installable storage driver INF/CAT package, publisher-signed kernel driver, Microsoft attestation/WHQL, signed MSI, secure updater or certification evidence.

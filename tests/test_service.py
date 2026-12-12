@@ -39,6 +39,13 @@ class ApiTests(unittest.TestCase):
         with urlopen(req, timeout=3) as response:
             return response.status, json.loads(response.read())
 
+    def test_console_page_is_served_without_api_token(self):
+        req = Request(self.base + "/")
+        with urlopen(req, timeout=3) as response:
+            html = response.read().decode("utf-8")
+            self.assertEqual(response.status, 200)
+            self.assertIn("AUTHENTICATED FILE-POOL CONSOLE", html)
+
     def test_requires_bearer_token(self):
         with self.assertRaises(HTTPError) as caught:
             self.request("/api/status")

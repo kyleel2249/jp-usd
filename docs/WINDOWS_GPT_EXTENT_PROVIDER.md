@@ -7,9 +7,9 @@
 - Enumerates stable disk UniqueIds, bus/sector geometry, GPT partitions and protected-disk state.
 - Computes unallocated GPT gaps between existing partitions while conservatively preserving primary and backup GPT metadata regions.
 - Hashes the disk identity, geometry and partition layout. A reservation plan is invalidated when the fingerprint changes.
-- Reserves an exact aligned gap by creating an unformatted partition with a JP-USD-specific GPT type GUID. Existing partitions are not resized or moved.
+- Reserves an exact aligned gap by creating an unformatted partition with a JP-USD-specific GPT type GUID and suppresses default drive-letter assignment. Existing partitions are not resized or moved.
 - Requires explicit execution, exact disk identity confirmation, a fresh layout fingerprint, independent-backup acknowledgement and PowerShell ShouldProcess confirmation.
-- Release requires the exact partition GUID and confirms the partition has no mount paths or system role.
+- Release requires the exact partition GUID, a separate reservation-data-loss acknowledgement, and confirms the partition has no mount paths or system role.
 
 ## Critical boundary
 

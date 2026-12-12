@@ -256,11 +256,17 @@ class VerifiedPartitionBlockDevice:
         except Exception as exc:
             self.close()
             raise PhysicalIdentityChanged("Live identity probe failed; physical I/O is fenced.") from exc
-        if not self._mapping_guard():
+        try:
+            mapped = self._mapping_guard()
+        except Exception as exc:
+            self.close()
+            raise PhysicalIdentityChanged("Committed extent-map validation failed; physical I/O is fenced.") from exc
+        if not mapped:
             self.close()
             raise PhysicalIdentityChanged("Committed extent-map membership changed; physical I/O is fenced.")
         expected = self.partition.identity_record()
         if not isinstance(live, dict):
+            self.close()
             raise PhysicalIdentityChanged("Live identity probe returned no identity.")
         required = {
             "disk_unique_id": expected["disk_unique_id"],
@@ -303,7 +309,11 @@ class VerifiedPartitionBlockDevice:
             self.open()
             self._assert_identity()
             assert self._transport is not None
-            data = self._transport.read_at(offset, length)
+            try:
+                data = self._transport.read_at(offset, length)
+            except Exception:
+                self.close()
+                raise
             if not isinstance(data, bytes) or len(data) != length:
                 self.close()
                 raise PhysicalExtentError("Native transport returned a short or invalid read.")
@@ -319,14 +329,22 @@ class VerifiedPartitionBlockDevice:
             self.open()
             self._assert_identity()
             assert self._transport is not None
-            self._transport.write_at(offset, data)
+            try:
+                self._transport.write_at(offset, data)
+            except Exception:
+                self.close()
+                raise
 
     def flush(self) -> None:
         with self._lock:
             self.open()
             self._assert_identity()
             assert self._transport is not None
-            self._transport.flush()
+            try:
+                self._transport.flush()
+            except Exception:
+                self.close()
+                raise
 
     def close(self) -> None:
         with self._lock:

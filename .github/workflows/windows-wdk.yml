@@ -1,0 +1,30 @@
+name: Windows WDK driver build
+on:
+  push:
+    branches: [main]
+    paths: ['windows/JPUSD.Driver/**','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+  pull_request:
+    paths: ['windows/JPUSD.Driver/**','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wdk-build:
+    # Dedicated isolated runner; install and maintain matching Visual Studio, SDK and WDK.
+    runs-on: [self-hosted, windows, x64, wdk]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify SDK and WDK prerequisites
+        shell: powershell
+        run: .\windows\Test-WdkEnvironment.ps1
+      - name: Build x64 WDM foundation
+        shell: powershell
+        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
+      - name: Publish unsigned lab artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jpusd-wdk-unsigned-lab-${{ github.sha }}
+          path: artifacts/driver/Release/JPUSD.Foundation.sys
+          if-no-files-found: error
+          retention-days: 14

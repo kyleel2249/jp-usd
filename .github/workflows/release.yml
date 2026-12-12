@@ -1,0 +1,39 @@
+name: JP-USD gated release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to package
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  release-gate:
+    runs-on: [self-hosted, windows, x64, wdk]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - name: Require protected publisher signing identity
+        shell: powershell
+        env:
+          JPUSD_SIGN_CERT_BASE64: ${{ secrets.JPUSD_SIGN_CERT_BASE64 }}
+          JPUSD_SIGN_CERT_PASSWORD: ${{ secrets.JPUSD_SIGN_CERT_PASSWORD }}
+          JPUSD_SIGN_CERT_THUMBPRINT: ${{ secrets.JPUSD_SIGN_CERT_THUMBPRINT }}
+        run: |
+          if (-not $env:JPUSD_SIGN_CERT_BASE64 -or -not $env:JPUSD_SIGN_CERT_PASSWORD -or -not $env:JPUSD_SIGN_CERT_THUMBPRINT) { throw 'Release blocked: configure protected publisher certificate, password and expected thumbprint secrets.' }
+      - name: Enforce production storage-driver release gates
+        shell: powershell
+        run: |
+          $required=@('windows/JPUSD.Driver/package/JPUSD.inf','windows/JPUSD.Driver/package/JPUSD.cat')
+          foreach($file in $required){if(-not(Test-Path $file)){throw "Release blocked: missing installable driver package component: $file"}}
+          throw 'Release blocked: production virtual-storage driver and hardware validation evidence are not approved. Current WDM foundation is not a storage driver.'
+      - name: Publish GitHub release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true

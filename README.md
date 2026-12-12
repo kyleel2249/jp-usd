@@ -1,30 +1,32 @@
 # JP-USD — Windows-first Storage Engineering Platform
 
-**Status: Windows-native service and WPF control-plane source added; transactional file-pooling prototype and guarded device-operation planning. Not yet a production virtual block device or certified storage product.**
+**Status: Windows .NET service/WPF inventory prototype and Python transactional file-pooling/RAID reference backend. WDK foundation source and gated build/release automation are included. Not yet a production virtual block device or certified storage product.**
 
-## Windows-first source projects
-- windows/JPUSD.Service — .NET 8 Windows Service with SYSTEM/Administrators-only named-pipe ACL and fixed, read-only Get-Disk inventory command.
-- windows/JPUSD.Desktop — native WPF desktop client for service status and physical-disk inventory.
-- windows/Install-JPUSD.ps1 — elevated build/register bootstrap; it does not install a kernel driver.
-- .github/workflows/windows-native.yml — Windows runner builds service and desktop projects.
+## Windows SDK projects
+- windows/JPUSD.Service — .NET 8 Windows Service with SYSTEM/Administrators-only named-pipe ACL and fixed, read-only disk inventory.
+- windows/JPUSD.Desktop — native WPF client for service status and physical-disk inventory.
+- windows/JPUSD.Driver — minimal WDM toolchain foundation. It creates no disk and performs no storage I/O.
+- windows/Build-Wdk.ps1 — validates and builds the WDK foundation on a provisioned Windows host.
+- windows/Install-JPUSD.ps1 — elevated service/application bootstrap; it does not install a storage driver.
 
-Build on Windows with .NET 8 SDK:
+## Build
+With .NET 8 SDK on Windows:
 
 ```powershell
 dotnet build .\windows\JPUSD.Service\JPUSD.Service.csproj -c Release
 dotnet build .\windows\JPUSD.Desktop\JPUSD.Desktop.csproj -c Release
 ```
 
-Register the service from an elevated PowerShell session after a successful build:
+With Visual Studio C++ workload, matching Windows SDK and WDK:
 
 ```powershell
-.\windows\Install-JPUSD.ps1
+.\windows\Test-WdkEnvironment.ps1
+.\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
 ```
 
-The installer script rebuilds both projects and registers the service. Launch the WPF app separately from its build output.
+The WDK workflow requires a dedicated self-hosted runner labelled self-hosted, windows, x64, wdk. The gated release workflow blocks production release until a real virtual-storage driver, INF/CAT package, hardware validation evidence and protected publisher-signing identity exist.
 
-## Existing prototype
-Python 3.10+: SQLite WAL/FULL metadata, directory-backed storage members, whole-file allocation, synchronous replicas, SHA-256 verification, staged writes, transaction journal/reconciliation, loopback management API, guarded disk-operation planning and file-backed RAID-5 reference tests.
+## Existing reference engine
+Python 3.10+: SQLite WAL/FULL metadata, directory-backed members, whole-file allocation, synchronous replicas, SHA-256 verification, staged writes, transaction journal/reconciliation, loopback management API, guarded device-operation planning and file-backed RAID-5 reference tests.
 
-## Not yet implemented
-No compiled Storport/KMDF driver, OS-visible unified disk, kernel-integrated block RAID, production crash-consistent block recovery, full storage service control plane, complete desktop workflows, Driver Verifier/HLK/hardware validation, production signing, WHQL/attestation or signed production installer. See docs/IMPLEMENTATION_STATUS.md and docs/PRODUCTION_RELEASE_GATES.md.
+See docs/IMPLEMENTATION_STATUS.md, docs/PRODUCTION_RELEASE_GATES.md, docs/WDK_BOOTSTRAP.md, docs/ADMIN_OPERATIONS.md and docs/RAW_DEVICE_SAFETY.md.

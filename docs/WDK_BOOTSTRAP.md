@@ -1,52 +1,32 @@
-# Windows WDK bootstrap and driver release gates
+# Windows SDK/WDK build pipeline
 
-## Uploaded installer
+## Current WDK source boundary
 
-The user supplied `wdksetup(1).exe`. Static inspection identified a PE32 Windows GUI executable, 1,405,536 bytes, SHA-256:
+windows/JPUSD.Driver/JPUSD.Driver.vcxproj is a minimal x64 WDM foundation to prove the WDK compiler/linker pipeline. It creates no device object, exposes no disk, accepts no IOCTLs, and performs no storage I/O. It is not a virtual-disk, Storport, KMDF storage, or production driver. No INF/CAT install package is produced.
 
-`ef1f16051b03564e20788ccee17262bee6e032ce4dd8dcfcafa6bf1ec1a90e03`
+## Build host
 
-This is not proof of publisher authenticity. Before running it on a Windows build host, verify:
+Use a dedicated Windows 11 or Windows Server build host with Visual Studio 2022 and Desktop development with C++, a matching Windows SDK and WDK, MSBuild and PowerShell 5.1+.
 
-```powershell
-Get-AuthenticodeSignature .\wdksetup(1).exe | Format-List *
-Get-FileHash .\wdksetup(1).exe -Algorithm SHA256
-```
-
-Proceed only when the signature status is Valid and the signer is the expected Microsoft publisher. The installer has not been executed by this project automation.
-
-## Build-host prerequisites
-
-- Supported Windows 11 or Windows Server build host.
-- Visual Studio 2022 with Desktop development with C++.
-- Matching Windows SDK and Windows Driver Kit (WDK).
-- MSBuild and WDK driver build targets.
-- Separate sacrificial test machine with kernel debugging configured.
-- Test certificate for isolated test-signing only; never distribute a test-signed driver.
-
-## Build checks
-
-Run from an elevated Developer PowerShell after installing a matching WDK:
+Run:
 
 ```powershell
 .\windows\Test-WdkEnvironment.ps1
+.\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
 ```
 
-The script reports toolchain presence only. It does not claim to compile or validate a driver.
+The unsigned lab artifact is written to artifacts/driver/Release/JPUSD.Foundation.sys. Never install unsigned lab artifacts on production machines.
 
-## Driver architecture gate
+## CI runner
 
-The project must choose and prototype a Microsoft-supported virtual storage architecture (Storport virtual miniport or a supported virtual-disk framework) before implementing request dispatch. A real driver must correctly implement request lifetime, cancellation, queueing, flush/FUA, PnP/power, surprise removal, capacity and alignment reporting, error propagation and teardown. User-mode service calls must never block kernel dispatch.
+The Windows WDK driver build workflow requires a dedicated self-hosted runner labelled self-hosted, windows, x64, wdk. Install and maintain the SDK/WDK on that runner, isolate it from production, patch it, and restrict repository access. GitHub-hosted windows-latest is used for .NET SDK/WPF; WDK is not assumed to be installed there.
 
-## Required validation before deployment
+## Release policy
 
-1. Static Driver Verifier / Code Analysis and compiler warnings-as-errors.
-2. Driver Verifier on isolated test systems, with crash-dump triage.
-3. HLK storage and device compatibility suites.
-4. Randomized I/O, queue-depth, flush/FUA and boundary testing.
-5. Power interruption, surprise removal, reset and reconnect testing.
-6. Filesystem consistency and recovery after injected faults.
-7. Hardware matrix across supported controller, bus and device firmware combinations.
-8. Publisher signing and Microsoft attestation/WHQL as applicable.
+The JP-USD gated release workflow fails closed unless protected publisher-signing secrets exist and installable INF/CAT files exist. It additionally blocks release while the real virtual-storage driver and hardware validation remain incomplete. Never commit certificates or passwords.
 
-No SYS, INF, CAT, signed driver or production installer is produced by this repository revision.
+The previously supplied WDK installer was statically identified as a PE32 executable (SHA-256 ef1f16051b03564e20788ccee17262bee6e032ce4dd8dcfcafa6bf1ec1a90e03). Its Authenticode publisher was not verified; do not execute until signature is Valid and signer is Microsoft.
+
+## Remaining engineering gates
+
+Implement a supported virtual-storage architecture and validate request lifetime, cancellation, queueing, flush/FUA, PnP/power, surprise removal, capacity/alignment, error propagation, teardown, crash recovery and hardware compatibility. Require Code Analysis/Static Driver Verifier, Driver Verifier on sacrificial systems, HLK, randomized I/O, power-loss tests, filesystem recovery, signed CAT/INF packaging, publisher signing and Microsoft attestation/WHQL where applicable.

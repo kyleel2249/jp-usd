@@ -26,6 +26,12 @@ The WPF desktop launches the bundled `JPUSD.PoolService.exe` under the signed-in
 ## Reference storage engine
 SQLite WAL/FULL metadata, whole-file allocation, synchronous file replicas, streaming SHA-256 checks, staged writes, expected-replica metadata, interrupted transaction reconciliation, hash-chained audit log and a file-backed RAID-5 WAL reference backend with tests. These are userspace reference components, not a kernel-integrated block-storage implementation.
 
+## Native Windows physical storage backend
+
+The Windows package includes a guarded integration with Microsoft's Storage Spaces provider for physical-disk inventory, preflight planning, pool and virtual-disk creation, and repair/rebuild job monitoring. See `docs/WINDOWS_STORAGE_SPACES_BACKEND.md`. The create workflow requires explicit execution, exact physical-disk identity confirmation, a data-loss acknowledgement and PowerShell confirmation.
+
+Storage Spaces consumes whole eligible physical disks; it cannot claim only arbitrary unallocated partition ranges. The JP-USD Storport/physical raw-disk implementation, partial-disk reservation, hardware validation, driver signing and Microsoft certification are not complete. Do not use the file-backed lab engine for production data.
+
 ## Shared pools and independent drives
 
 The authenticated local API now includes a persistent storage-topology catalogue.

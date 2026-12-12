@@ -17,7 +17,7 @@ foreach ($project in $projects) {
         throw "WDK project missing: $($project.Path)"
     }
     Write-Host "Building $($project.Name): $($project.Path)"
-    & $msbuild $project.Path /restore /m /nologo /v:minimal "/p:Configuration=$Configuration" "/p:Platform=$Platform" /p:SignMode=Off
+    & $msbuild $project.Path /restore /m /nologo /v:detailed "/p:Configuration=$Configuration" "/p:Platform=$Platform" /p:SignMode=Off
     if ($LASTEXITCODE -ne 0) {
         throw "WDK MSBuild failed for $($project.Name) with exit code $LASTEXITCODE"
     }

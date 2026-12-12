@@ -79,8 +79,11 @@ static inline VOID StorPortReleaseSpinLock(PVOID ext, PSTOR_LOCK_HANDLE handle)
 }
 static inline ULONG StorPortQueryPerformanceCounter(PVOID ext, LARGE_INTEGER *frequency, LARGE_INTEGER *counter)
 {
-    (void)ext; if (frequency) frequency->QuadPart = 1000000;
-    if (!counter) return 1; counter->QuadPart = 1000; return STOR_STATUS_SUCCESS;
+    (void)ext;
+    if (frequency) frequency->QuadPart = 1000000;
+    if (!counter) return 1;
+    counter->QuadPart = 1000;
+    return STOR_STATUS_SUCCESS;
 }
 static inline ULONG StorPortInitializeTimer(PVOID ext, PVOID *timer)
 {

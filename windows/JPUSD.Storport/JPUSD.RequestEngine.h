@@ -6,7 +6,6 @@
 #include <windows.h>
 typedef PVOID PSCSI_REQUEST_BLOCK;
 #define KeMemoryBarrier() MemoryBarrier()
-#define RtlZeroMemory(Destination, Length) ZeroMemory((Destination), (Length))
 #else
 #include <storport.h>
 #endif

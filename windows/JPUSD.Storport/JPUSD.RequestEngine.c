@@ -12,7 +12,12 @@ static BOOLEAN JpusdRequestIsTerminal(LONG State)
 VOID JpusdRequestSlotInitialize(PJPUSD_REQUEST_SLOT Slot)
 {
     if (Slot == NULL) return;
-    RtlZeroMemory(Slot, sizeof(*Slot));
+    Slot->RequestId = 0;
+    Slot->AdapterGeneration = 0;
+    Slot->StartingLba = 0;
+    Slot->ByteLength = 0;
+    Slot->Operation = 0;
+    Slot->Srb = NULL;
     InterlockedExchange(&Slot->State, JPUSD_REQUEST_STATE_FREE);
 }
 

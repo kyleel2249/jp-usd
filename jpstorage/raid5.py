@@ -177,9 +177,12 @@ class Raid5Array:
             mismatches = []
             for stripe in range(stripes):
                 offset = stripe * self.block_size
-                data = [self._read(member, offset) for member in self._data_indices(stripe)]
                 parity_member = self._parity_index(stripe)
-                stored_parity = self._read(parity_member, offset)
+                try:
+                    data = [self._read(member, offset) for member in self._data_indices(stripe)]
+                    stored_parity = self._read(parity_member, offset)
+                except OSError as exc:
+                    raise RaidError("member I/O failed during parity verification") from exc
                 if self._xor(data) != stored_parity:
                     mismatches.append({"stripe": stripe, "parity_member": parity_member})
             return {

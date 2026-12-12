@@ -14,3 +14,6 @@ jp-usd-maintenance = "jpstorage.maintenance:main"
 
 [tool.setuptools.packages.find]
 include = ["jpstorage*"]
+
+[tool.setuptools.data-files]
+"share/jp-usd/ui" = ["ui/index.html"]

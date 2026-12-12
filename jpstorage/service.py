@@ -3,23 +3,29 @@ import argparse
 import csv
 import hmac
 import json
+import os
 import secrets
+import socket
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import maintenance
 from .engine import StorageEngine
 
 MAX_BODY_BYTES = 64 * 1024
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+class ThreadingHTTPServerV6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 def secure_token_file(path: Path) -> None:
-    import os
     if os.name == "nt":
-        system32 = Path(os.environ.get("SystemRoot", r"C:\\Windows")) / "System32"
+        system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
         whoami = system32 / "whoami.exe"
         icacls = system32 / "icacls.exe"
         result = subprocess.run([str(whoami), "/user", "/fo", "csv", "/nh"],
@@ -47,9 +53,10 @@ def load_or_create_token(path: Path) -> str:
             raise RuntimeError("Existing control token is invalid; rotate it securely.")
         return token
     token = secrets.token_urlsafe(48)
-    with path.open("x", encoding="utf-8") as handle:
+    # Owner-only from the moment of creation.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(token + "\n")
-        handle.flush()
     try:
         secure_token_file(path)
     except Exception:
@@ -58,6 +65,12 @@ def load_or_create_token(path: Path) -> str:
     print(f"Created local API control token at: {path}")
     print("Protect this token file; the desktop console reads it for the signed-in user.")
     return token
+
+
+def absolute_path(value) -> str:
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        raise ValueError("A full (absolute) path is required.")
+    return value
 
 
 def make_handler(engine: StorageEngine, control_token: str):
@@ -130,6 +143,7 @@ def make_handler(engine: StorageEngine, control_token: str):
                 if bundle_root:
                     candidates.append(Path(bundle_root) / "ui" / "index.html")
                 candidates.append(Path(__file__).resolve().parents[1] / "ui" / "index.html")
+                candidates.append(Path(sys.prefix) / "share" / "jp-usd" / "ui" / "index.html")
                 ui_file = next((item for item in candidates if item.is_file()), None)
                 if ui_file is None:
                     return self.send_json(404, {"error": "console UI is not packaged"})
@@ -139,6 +153,7 @@ def make_handler(engine: StorageEngine, control_token: str):
                 self.send_header("Content-Length", str(len(content)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
                 self.end_headers()
                 self.wfile.write(content)
                 return
@@ -161,17 +176,35 @@ def make_handler(engine: StorageEngine, control_token: str):
             except Exception as exc:
                 return self.send_json(500, {"error": str(exc)})
 
+        def object_action(self, oid, action, body):
+            try:
+                if action == "restore":
+                    result = maintenance.restore(engine, oid, absolute_path(body.get("destination")))
+                elif action == "repair":
+                    result = maintenance.repair(engine, oid)
+                elif action == "delete":
+                    result = maintenance.delete(engine, oid)
+                else:
+                    return self.send_json(404, {"error": "not found"})
+            except KeyError:
+                return self.send_json(404, {"error": "object not found"})
+            return self.send_json(200, result)
+
         def do_POST(self):
             if not self.authorized():
                 return
             route = urlparse(self.path).path
             try:
                 body = self.read_body()
+                parts = route.strip("/").split("/")
+                if len(parts) == 4 and parts[:2] == ["api", "objects"]:
+                    return self.object_action(parts[2], parts[3], body)
                 if route == "/api/members":
-                    member_id = engine.add_member(body["path"], body.get("id"))
+                    member_id = engine.add_member(absolute_path(body["path"]), body.get("id"))
                     return self.send_json(201, {"id": member_id})
                 if route == "/api/objects":
-                    result = engine.put(body["name"], body["source"], int(body.get("replicas", 1)))
+                    result = engine.put(body["name"], absolute_path(body["source"]),
+                                        int(body.get("replicas", 1)))
                     return self.send_json(201, result)
                 if route == "/api/recover":
                     return self.send_json(200, engine.recover())
@@ -194,14 +227,17 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--token-file", default=None)
     args = parser.parse_args()
-    if args.host not in ("127.0.0.1", "::1", "localhost"):
+    if args.host not in ALLOWED_LOOPBACK_HOSTS:
         parser.error("API must bind to a loopback address.")
     root = Path(args.root).expanduser().resolve()
     token_path = Path(args.token_file).expanduser() if args.token_file else root / "control.token"
     token = load_or_create_token(token_path)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(StorageEngine(root), token))
+    ipv6 = ":" in args.host
+    server_class = ThreadingHTTPServerV6 if ipv6 else ThreadingHTTPServer
+    server = server_class((args.host, args.port), make_handler(StorageEngine(root), token))
     server.daemon_threads = True
-    print(f"JP-USD authenticated service listening on http://{args.host}:{args.port}")
+    shown = f"[{args.host}]" if ipv6 else args.host
+    print(f"JP-USD authenticated service listening on http://{shown}:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -32,6 +32,15 @@ class ExtentBlockPoolTests(unittest.TestCase):
         self.assertEqual(reopened.capacity()["capacity_bytes"], 16384)
         self.assertEqual(reopened.read(4096, len(payload)), payload)
 
+    def test_allocator_default_and_explicit_limit_use_logical_sector_alignment(self):
+        allocation = self.pool.allocate(max_bytes=4096)
+        self.assertEqual(allocation["allocated_bytes"], 4096)
+        self.assertEqual(self.pool.capacity()["capacity_bytes"], 4096)
+        with self.assertRaises(ValueError):
+            self.pool.allocate(max_bytes=512)
+        with self.assertRaises(ValueError):
+            self.pool.allocate(max_bytes=True)
+
     def test_unaligned_and_out_of_range_io_rejected(self):
         self.pool.allocate()
         with self.assertRaises(ValueError):

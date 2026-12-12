@@ -11,7 +11,7 @@ The worker is disabled unless all four machine environment variables are set:
 - JPUSD_CAPACITY_BYTES: exact capacity in bytes.
 - JPUSD_BLOCK_SIZE: 512 or 4096.
 
-The backing file is created only when the configured path does not exist. An existing file must have exactly the configured length; it is never resized. The .wal sidecar is exclusively opened. Do not point this lab worker at a user document, system volume, physical-device namespace, or production data.
+On Windows, the backing path must be a local drive-letter path; device namespaces, volume namespaces and UNC paths are rejected. The backing file is created only when the configured path does not exist. An existing file must have exactly the configured length; it is never resized. The .wal sidecar is exclusively opened. Do not point this lab worker at a user document, system volume, physical-device namespace, or production data.
 
 ## Data path
 
@@ -29,7 +29,7 @@ The backend serializes writes. It writes a checksummed redo record to the WAL an
 - This does not establish that the miniport loads, enumerates a disk, or performs I/O on any Windows kernel. A WDK compile is not runtime validation.
 - This does not provide a native physical-device backend, stable disk identity reservation, multi-member extent map, mirroring, striping, RAID-5/6, rebuild, evacuation, or kernel-integrated redundancy.
 - File flush ordering is not proof of power-loss durability on every filesystem, storage controller, USB bridge, or device cache. No power-cut test is claimed.
-- The v2 IOCTL is polled synchronously. It is not a production asynchronous service framework with cancellation-aware overlapped I/O, bounded service concurrency, or service-side per-request deadlines.
+- The v2 IOCTL is polled synchronously. The C host protocol tests verify the 64-byte v2 header field offsets against the service's byte-level layout. It is not a production asynchronous service framework with cancellation-aware overlapped I/O, bounded service concurrency, or service-side per-request deadlines.
 - The environment-variable configuration is an opt-in lab switch, not a signed administrative configuration workflow.
 - No Driver Verifier, HLK, surprise-removal, PnP/power, soak, physical hardware, signed driver, or Microsoft certification pass is implied.
 

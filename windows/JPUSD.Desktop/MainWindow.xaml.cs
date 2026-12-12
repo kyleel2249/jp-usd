@@ -68,12 +68,12 @@ public partial class MainWindow : Window
             var root = doc.RootElement;
             StorportStatus.Text =
                 $"Adapter: {root.GetProperty("adapterState").GetString()} | Backend ready: {root.GetProperty("backendReady").GetBoolean()} | Capabilities: {root.GetProperty("capabilities").GetUInt32()}";
-            Footer.Text = "Storport status request completed. The current lab miniport advertises no block backend and does not expose a usable disk.";
+            Footer.Text = "Read-only adapter status completed. A configured file-backed lab worker may advertise an attached backend; this is not proof of Windows disk enumeration or production I/O.";
         }
         catch (Exception ex)
         {
             StorportStatus.Text = "Query failed: " + ex.Message;
-            Footer.Text = "Storport status is read-only; confirm the lab adapter is installed in a disposable Windows VM and the device path is correct.";
+            Footer.Text = "Storport status is read-only. Validate the optional file-backed lab worker only in a disposable Windows VM with a dedicated test backing file.";
         }
     }
     private async void OpenPoolConsole(object sender, RoutedEventArgs e)

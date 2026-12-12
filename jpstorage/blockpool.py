@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable
 
+from .block_backend import DurableFileBlockDevice
+
 
 class BlockPoolError(RuntimeError):
     pass
@@ -40,6 +42,7 @@ class ExtentBlockPool:
         self.db_path = self.root / "block-pool.sqlite3"
         self.extent_bytes = extent_bytes
         self._lock = threading.RLock()
+        self._devices: dict[str, DurableFileBlockDevice] = {}
         self._initialize()
 
     def _connect(self):
@@ -132,6 +135,7 @@ class ExtentBlockPool:
             raise BlockPoolError("Backing file size must be positive and sector aligned.")
         if size % self.extent_bytes or self.extent_bytes % sector_size:
             raise BlockPoolError("Backing capacity and extent size must align to the member sector size.")
+        device = DurableFileBlockDevice(path, size, sector_size)
         with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -140,6 +144,7 @@ class ExtentBlockPool:
                 (member_id, str(path), size, sector_size),
             )
             db.commit()
+            self._devices[member_id] = device
         return {"member_id": member_id, "capacity_bytes": size, "sector_size": sector_size,
                 "backend": "regular-file-reference"}
 
@@ -210,6 +215,19 @@ class ExtentBlockPool:
                 yield extent, extent["member_offset"] + within, take
                 cursor += take
 
+    def _device_for(self, member_id: str) -> DurableFileBlockDevice:
+        cached = self._devices.get(member_id)
+        if cached is not None:
+            return cached
+        with self._db() as db:
+            member = db.execute("SELECT path,capacity_bytes,sector_size FROM members WHERE member_id=?",
+                                (member_id,)).fetchone()
+        if member is None:
+            raise KeyError(member_id)
+        device = DurableFileBlockDevice(member["path"], member["capacity_bytes"], member["sector_size"])
+        self._devices[member_id] = device
+        return device
+
     def _logical_sector_size(self) -> int:
         with self._db() as db:
             row = db.execute("SELECT COALESCE(MAX(sector_size),512) AS n FROM members").fetchone()
@@ -230,9 +248,7 @@ class ExtentBlockPool:
         chunks = []
         with self._lock:
             for extent, physical, count in self._segments(offset, length):
-                with open(extent["path"], "rb", buffering=0) as stream:
-                    stream.seek(physical)
-                    data = stream.read(count)
+                data = self._device_for(extent["member_id"]).read(physical, count)
                 if len(data) != count:
                     raise BlockPoolError("Short read from backing member.")
                 chunks.append(data)
@@ -250,13 +266,7 @@ class ExtentBlockPool:
         with self._lock:
             cursor = 0
             for extent, physical, count in self._segments(offset, len(payload)):
-                with open(extent["path"], "r+b", buffering=0) as stream:
-                    stream.seek(physical)
-                    written = stream.write(payload[cursor:cursor + count])
-                    if written != count:
-                        raise BlockPoolError("Short write to backing member.")
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                self._device_for(extent["member_id"]).write(physical, payload[cursor:cursor + count])
                 cursor += count
             with self._connect() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
@@ -268,9 +278,7 @@ class ExtentBlockPool:
             for member in self.members():
                 if not member["online"]:
                     raise MemberOffline(f"Member {member['member_id']} is offline.")
-                with open(member["path"], "r+b", buffering=0) as stream:
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                self._device_for(member["member_id"]).flush()
             with self._connect() as db:
                 db.execute("INSERT INTO io_journal(operation,logical_offset,byte_length,status) "
                            "VALUES('FLUSH',0,0,'DURABLE')")

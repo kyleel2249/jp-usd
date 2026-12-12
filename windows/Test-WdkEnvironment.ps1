@@ -23,7 +23,7 @@ if($miniportProjectSource -notmatch 'storport\.lib'){throw 'Storport project mus
 $labInf=Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.Lab.inf'
 if(-not(Test-Path -LiteralPath $labInf)){throw 'Lab-only Storport INF is missing.'}
 $labInfSource=Get-Content -LiteralPath $labInf -Raw
-foreach($required in @('Class=SCSIAdapter','Root\JPUSDStorportLab','SERVICE_DEMAND_START=3','DefaultDestDir=13','DriverCopy=13','ServiceBinary=%13%\\JPUSD.Storport.Lab.sys','LAB ONLY','CatalogFile=JPUSD.Storport.Lab.cat')) {
+foreach($required in @('Class=SCSIAdapter','Root\JPUSDStorportLab','SERVICE_DEMAND_START=3','DefaultDestDir=13','DriverCopy=13','ServiceBinary=%13%\JPUSD.Storport.Lab.sys','LAB ONLY','CatalogFile=JPUSD.Storport.Lab.cat')) {
   if($labInfSource -notmatch [regex]::Escape($required)){throw "Lab INF contract missing: $required"}
 }
 if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf" />'){throw 'Storport lab INF is not included in the driver package project.'}

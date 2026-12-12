@@ -156,3 +156,28 @@ def validate_firmware_package(*, target: DeviceIdentity, package_path: str,
         "package_sha256": actual,
         "execution_enabled": False
     }
+
+ 
+class AuditChain:
+    """Append-only hash-chained JSONL audit log; protect with restrictive OS ACLs."""
+    def __init__(self, path):
+        from pathlib import Path
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def append(self, event: dict) -> str:
+        import os
+        previous = "0" * 64
+        if self.path.exists():
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+            if lines:
+                previous = json.loads(lines[-1])["entry_hash"]
+        body = {"previous_hash": previous, "event": event, "timestamp": time.time()}
+        digest = sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, (json.dumps({**body, "entry_hash": digest}, sort_keys=True) + "\\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return digest

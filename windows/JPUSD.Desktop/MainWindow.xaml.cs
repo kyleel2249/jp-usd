@@ -11,6 +11,7 @@ namespace JPUSD.Desktop;
 public partial class MainWindow : Window
 {
     private Process? _portableService;
+    private Process? _poolService;
 
     public MainWindow()
     {
@@ -21,10 +22,11 @@ public partial class MainWindow : Window
             try
             {
                 if (_portableService is { HasExited: false })
-                {
                     _portableService.Kill(entireProcessTree: true);
-                    _portableService.Dispose();
-                }
+                _portableService?.Dispose();
+                if (_poolService is { HasExited: false })
+                    _poolService.Kill(entireProcessTree: true);
+                _poolService?.Dispose();
             }
             catch { /* Best-effort cleanup; the service runs without elevated privileges. */ }
         };
@@ -146,9 +148,9 @@ public partial class MainWindow : Window
             var tokenPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".jp-usd", "control.token");
             if (!await IsPoolApiAvailable())
             {
-                var poolProcess = Process.Start(new ProcessStartInfo(poolExe) { UseShellExecute = false, CreateNoWindow = true });
-                if (poolProcess is null) throw new IOException("Could not start the file-pool service.");
-                poolProcess.Dispose();
+                _poolService = Process.Start(new ProcessStartInfo(poolExe)
+                    { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(poolExe)! });
+                if (_poolService is null) throw new IOException("Could not start the file-pool service.");
                 var ready = false;
                 for (var attempt = 0; attempt < 40; attempt++)
                 {

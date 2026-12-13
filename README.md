@@ -6,7 +6,8 @@
 - `windows/JPUSD.Service` — LocalSystem Windows service with exact operator-SID named-pipe ACL and per-request client identity validation. Current native commands: identity, status and read-only physical-disk inventory.
 - `windows/JPUSD.Desktop` — native WPF operator UI with identity/status, disk inventory and launch of the bundled file-pool console.
 - `windows/PoolServiceLauncher.py` — PyInstaller entry point for the Python storage service.
-- `windows/Install-JPUSD.ps1` — elevated staged installer with failure rollback and retained previous-version rollback.
+- `windows/Install-JPUSD.ps1` — elevated staged installer targeting the system-drive root (`C:\\JP-USD` by default), with failure rollback and retained previous-version rollback.
+- `windows/Setup-JPUSD.cmd` / `windows/Setup-JPUSD.ps1` — double-click bootstrapper; captures the interactive user's SID before UAC elevation, installs the full package, registers and starts the service, creates a Start Menu shortcut, and launches the desktop.
 - `windows/Rollback-JPUSD.ps1` — swaps back to the retained previous application version.
 - `.github/workflows/windows-exe.yml` — automatically builds the service EXE, desktop EXE and file-pool service EXE on relevant pushes to `main`.
 

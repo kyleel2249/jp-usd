@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlparse
 from . import __version__, maintenance
 from .auth_guard import AuthThrottle
 from .engine import StorageEngine
+from .firmware import FirmwareCatalog, FirmwareError, FirmwareManager
 from .metrics import render_metrics
 from .scrub import Scrubber
 from .topology import StorageTopologyCatalog
@@ -83,10 +84,13 @@ def absolute_path(value) -> str:
 
 
 def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrottle | None = None,
-                 scrubber: Scrubber | None = None):
+                 scrubber: Scrubber | None = None, firmware: FirmwareManager | None = None,
+                 firmware_enabled: bool = False):
     topology = StorageTopologyCatalog(engine.root / "topology")
     throttle = throttle or AuthThrottle()
     scrubber = scrubber or Scrubber(engine)
+    firmware = firmware or FirmwareManager(topology, FirmwareCatalog(engine.root / "firmware-catalog.json"),
+                                           engine.audit, enabled=firmware_enabled)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "JPUSD-Control/0.4"
@@ -216,6 +220,10 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                     return self.send_json(200, scrubber.status())
                 if route == "/api/topology":
                     return self.send_json(200, topology.topology())
+                if route == "/api/firmware/advisories":
+                    return self.send_json(200, firmware.advisories())
+                if route.startswith("/api/firmware/advisory/"):
+                    return self.send_json(200, firmware.advisory(unquote(route[len("/api/firmware/advisory/"):])))
                 if route == "/api/members":
                     return self.send_json(200, {"members": engine.members()})
                 if route == "/api/objects":
@@ -225,6 +233,8 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                 if route.startswith("/api/verify/"):
                     return self.send_json(200, engine.verify(route.rsplit("/", 1)[-1]))
                 return self.send_json(404, {"error": "not found"})
+            except FirmwareError as exc:
+                return self.send_json(exc.status, {"error": str(exc)})
             except KeyError:
                 return self.send_json(404, {"error": "object not found"})
             except Exception as exc:
@@ -268,12 +278,26 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                 if len(parts) == 5 and parts[:3] == ["api", "topology", "pools"] and parts[4] == "members":
                     result = topology.assign_to_pool(unquote(body["unique_id"]), unquote(parts[3]),
                                                       confirmation=body.get("confirmation"))
+                    try:  # advisory only; never blocks the assignment
+                        result["firmware_advisory"] = firmware.catalog.advisory(
+                            firmware._record(result["unique_id"]))
+                    except Exception:
+                        pass
                     return self.send_json(202, result)
                 if len(parts) == 5 and parts[:3] == ["api", "topology", "drives"] and parts[4] == "independent":
                     result = topology.keep_independent(unquote(parts[3]),
                                                        confirmation=body.get("confirmation"),
                                                        fixed=bool(body.get("fixed", False)))
                     return self.send_json(200, result)
+                if route == "/api/firmware/inspect":
+                    return self.send_json(200, firmware.inspect(str(body["unique_id"])))
+                if route == "/api/firmware/apply":
+                    execute = body.get("execute", False)
+                    if not isinstance(execute, bool):
+                        raise ValueError("execute must be true or false.")
+                    return self.send_json(200, firmware.apply(
+                        str(body["unique_id"]), body.get("image_path"), body.get("expected_sha256"),
+                        confirmation=body.get("confirmation"), slot=body.get("slot"), execute=execute))
                 if route == "/api/members":
                     member_id = engine.add_member(absolute_path(body["path"]), body.get("id"))
                     return self.send_json(201, {"id": member_id})
@@ -284,6 +308,8 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                 if route == "/api/recover":
                     return self.send_json(200, engine.recover())
                 return self.send_json(404, {"error": "not found"})
+            except FirmwareError as exc:
+                return self.send_json(exc.status, {"error": str(exc)})
             except (KeyError, TypeError, ValueError, OSError) as exc:
                 return self.send_json(400, {"error": str(exc)})
             except Exception as exc:
@@ -301,6 +327,9 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--token-file", default=None)
+    parser.add_argument("--enable-firmware-updates", action="store_true",
+                        help="Allow vendor firmware images to be flashed (Windows only). Off by default; "
+                             "advisories and dry runs always work.")
     parser.add_argument("--scrub-interval", type=float, default=0.0,
                         help="Seconds between automatic integrity scrubs (0 disables; default 0).")
     parser.add_argument("--scrub-auto-repair", action="store_true",
@@ -317,10 +346,13 @@ def main():
     server_class = ThreadingHTTPServerV6 if ipv6 else ThreadingHTTPServer
     engine = StorageEngine(root)
     scrubber = Scrubber(engine, interval_seconds=args.scrub_interval, auto_repair=args.scrub_auto_repair)
-    server = server_class((args.host, args.port), make_handler(engine, token, scrubber=scrubber))
+    server = server_class((args.host, args.port), make_handler(engine, token, scrubber=scrubber,
+                                                         firmware_enabled=args.enable_firmware_updates))
     server.daemon_threads = True
     shown = f"[{args.host}]" if ipv6 else args.host
     print(f"JP-USD authenticated service listening on http://{shown}:{args.port}")
+    if args.enable_firmware_updates:
+        print("WARNING: firmware updates are ENABLED. Only vendor images, with typed confirmation, are accepted.")
     if scrubber.start():
         print(f"Scheduled integrity scrub every {args.scrub_interval:g}s"
               f"{' with auto-repair' if args.scrub_auto_repair else ''}.")

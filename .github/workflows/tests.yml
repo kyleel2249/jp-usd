@@ -14,7 +14,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ['3.11', '3.12']
+        include:
+          # Early warning for the next Python; does not block the build.
+          - os: ubuntu-latest
+            python: '3.13'
+            experimental: true
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

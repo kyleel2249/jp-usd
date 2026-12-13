@@ -6,23 +6,27 @@ import argparse
 import json
 from pathlib import Path
 
-from jpstorage.vendor_flash import inspect_alcor_package, write_catalog
+from jpstorage.vendor_flash import inspect_alcor_package, inspect_chipsbank_package, write_catalog
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package_root", type=Path, help="Path to the extracted Alcor U2 MP folder")
-    parser.add_argument("--output", type=Path, default=Path("vendor/flash-catalog/alcor-xT23-xT24.json"))
+    parser.add_argument("--vendor", choices=("alcor", "chipsbank"), default="alcor")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    catalog = inspect_alcor_package(args.package_root)
-    write_catalog(catalog, args.output)
+    catalog = (inspect_alcor_package(args.package_root) if args.vendor == "alcor"
+               else inspect_chipsbank_package(args.package_root))
+    output = args.output or Path(f"vendor/flash-catalog/{args.vendor}.json")
+    write_catalog(catalog, output)
     print(json.dumps({
-        "output": str(args.output),
+        "output": str(output),
         "version": catalog["version"],
-        "flash_profiles": len(catalog["flash_profiles"]),
-        "module_mappings": len(catalog["module_mappings"]),
+        "flash_profiles": len(catalog.get("flash_profiles", [])),
+        "module_mappings": len(catalog.get("module_mappings", [])),
         "binary_assets_indexed": len(catalog["assets"]),
-        "unresolved_module_targets": catalog["unresolved_module_targets"],
+        "unresolved_module_targets": catalog.get("unresolved_module_targets", []),
+        "source_package_complete": catalog.get("source_package_complete", True),
     }, indent=2))
     return 0
 

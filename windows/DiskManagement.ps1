@@ -67,7 +67,12 @@ Assert-Administrator
 $disk = Get-VerifiedDisk
 $destructive = @('Initialize','FormatVolume','RemovePartition')
 if ($Action -in $destructive) {
-    $expected = "JPUSD $Action $UniqueId"
+    $expected = if ($Action -in @('FormatVolume','RemovePartition')) {
+        "JPUSD $Action $UniqueId PARTITION $PartitionNumber"
+    } else { "JPUSD $Action $UniqueId" }
+    if ($Action -in @('FormatVolume','RemovePartition') -and $PartitionNumber -lt 0) {
+        throw "$Action requires an explicit PartitionNumber."
+    }
     if ($Confirmation -cne $expected) { throw "Destructive confirmation must exactly equal: $expected" }
 }
 if (-not $Execute) {

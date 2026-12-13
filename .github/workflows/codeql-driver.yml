@@ -27,7 +27,7 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Add x64 MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
         with:

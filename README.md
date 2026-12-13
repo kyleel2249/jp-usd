@@ -48,5 +48,9 @@ pool capacity remains zero until a validated block backend reserves extents.
 No physical disk is formatted or modified by inventory import or topology
 assignment. The file-backed `ExtentBlockPool` remains a test/reference engine.
 
+## Block RAID core and release tooling
+
+`windows/JPUSD.BlockRaid` is a portable C RAID-1/RAID-5 block engine with a write-intent journal, generation-fenced superblocks, degraded I/O, rebuild and scrub, host-tested with fault injection (`docs/BLOCK_RAID.md`). A Production Storport package flavor, attestation CAB builder, attested-package verifier and Windows validation scripts are in `windows/` (`docs/ATTESTATION_AND_VALIDATION.md`). None of this is hardware-validated or Microsoft-approved.
+
 ## Production blockers
-No real Storport/KMDF virtual storage driver, no OS-visible pooled block device, no production block RAID, no Driver Verifier/Static Driver Verifier/HLK or physical hardware validation, no installable signed INF/CAT package, and no Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.
+Not yet done: runtime proof of the Storport virtual storage driver on a Windows kernel; an OS-visible pooled block device; a physical-member backend connecting the host-tested block RAID core to the driver; Driver Verifier/HLK or physical hardware validation (Static Driver Verifier is retired from the pinned WDK; CodeQL is the static-analysis path); a signed, installable, Microsoft-attested INF/CAT package; and Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.

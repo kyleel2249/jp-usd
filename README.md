@@ -23,6 +23,9 @@ Launch `JPUSD.Desktop.exe` from Program Files and select **Open file-pool consol
 ## File-pool management console
 The WPF desktop launches the bundled `JPUSD.PoolService.exe` under the signed-in user's account and opens the local authenticated console. The Python API binds only to loopback and uses a generated bearer token in the user's `%USERPROFILE%\.jp-usd\control.token`. It supports member registration, whole-file replica placement, verification, interrupted transaction reconciliation and hash-chain audit verification.
 
+## Operations: scrub, metrics and health
+The file-pool service also provides a background **integrity scrub** (re-hash every copy, optional auto-repair from healthy copies, on demand or via `--scrub-interval`), a Prometheus `/api/metrics` endpoint, an unauthenticated minimal `/api/health` probe, failed-token lockout and a hardened console (CSP). See `docs/OPERATIONS.md`.
+
 ## Capacity testing and local drives
 The console tests a drive's real capacity, and `windows/LocalDrive.ps1` presents removable-drive space as a fixed local disk. The installer places the drive tools in `Program Files\JP-USD\tools`. See `docs/CAPACITY_AND_LOCAL_DRIVES.md`.
 

@@ -16,7 +16,10 @@ python tools/import_vendor_flash.py "C:\\VendorPackages\\ALCOR_U2_MP_v20.09.04.0
 It reads the Alcor `AlcorMP.ini`, `CTL/28/ModuleList.ini`, and
 `CTL/28/FlashList.ini`, indexes BIN files in `BIN`, `DGD_BIN`, and
 `SCAN_BIN`, and writes a JSON catalogue containing relative paths, sizes, SHA-256
-hashes, flash-profile parameters, module mappings, and unresolved targets.
+hashes, flash-profile parameters, module mappings, and unresolved targets. For a
+ChipsBank package, use `python tools/import_vendor_flash.py <package-root> --vendor chipsbank`;
+that inventories supplied EXE/DLL/BIN/INI/SYS resources and reports whether the companion
+package is complete.
 
 The importer does not copy, modify, patch, or flash vendor binaries. The operator
 retains the original vendor package in its extracted directory. Module resolution

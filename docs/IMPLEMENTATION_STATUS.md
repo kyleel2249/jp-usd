@@ -88,3 +88,10 @@ No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.
 - Fixed: reopening a mirror or parity array with disks not yet attached could retire a journalled write and mark the whole array permanently failed. The journal is now kept and I/O fails until the disks return.
 - Arrays, virtual disks and the extent allocator take cross-process locks. Hard links to one file are rejected as separate members.
 - Added `jp-usd-array` (see `ARRAY_OPERATIONS.md`). Userspace, file-backed; host tests only.
+
+
+## Block RAID core, production package flavor and attestation tooling (2026-12-12)
+- Added `windows/JPUSD.BlockRaid` (RAID-1/RAID-5, write-intent journal, generation-fenced superblocks, degraded I/O, rebuild, scrub) and `tests/blockraid_tests.c` (559,276 checks under ASan/UBSan; three deliberate mutations each fail the suite). See `docs/BLOCK_RAID.md` for guarantees and limits. It is not yet connected to `StorportBlockWorker` or any physical-member transport.
+- Added a Production package flavor for the Storport miniport: `JPUSD.Storport.inf` (hardware ID `Root\JPUSDVirtualAdapter`, distinct from the lab ID), `Build-Wdk.ps1 -PackageFlavor Production`, project-level forcing of the lab data plane off, and an `Test-WdkEnvironment.ps1` contract check. The production package is inert until a validated data plane exists.
+- Added `Build-AttestationPackage.ps1`, `Verify-AttestedDriverPackage.ps1` and `windows/validation/` (`Enable-DriverVerifier.ps1`, `Invoke-LabSmokeTest.ps1`, `Collect-ValidationEvidence.ps1`). `release.yml` previously signed and shipped `JPUSD.Foundation.sys` (the WDM foundation, which is not a storage driver); it now requires the Microsoft-attested Storport package and never re-signs it.
+- Not performed and not claimed: Windows kernel load/enumeration/I-O, Driver Verifier, HLK, physical hardware or power-loss validation, EV/publisher signing, Microsoft attestation or WHQL approval. These need a Windows test lab, a signing identity and a Partner Center account. The new PowerShell scripts and workflow steps were written without a Windows host and have not been executed.

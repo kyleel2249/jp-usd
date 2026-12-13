@@ -12,15 +12,19 @@ A production release is blocked until every gate has objective, independently re
 - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
 - [x] Userspace file-backed extent reference engine persists virtual-LBA mappings and tests cross-member READ/WRITE/FLUSH and 4K alignment; this is not physical-disk or Storport integration.
 - [x] Lab-only INF/CAT generated; WDK DPVerifier, Inf2Cat signability, and InfVerif `/w` and `/h` pass in run 48932272784. The package SYS, INF and CAT are included in the unsigned lab artifact.
+- [x] Production-flavor package definition added (`JPUSD.Storport.inf`, `-PackageFlavor Production`, distinct hardware ID, lab data plane forced off); CI compile/ApiValidator/InfVerif run is required on the current head before this is relied on.
 - [ ] Production INF/CAT package reviewed, signed and tested on the supported OS matrix.
 - [x] CodeQL security-extended C/C++ analysis plus Microsoft Windows-driver must-fix suite completed; SARIF uploaded in run 48932677626.
 - [ ] Review and triage every CodeQL alert in the uploaded SARIF before production approval.
 - [ ] Static Driver Verifier: unavailable in the pinned WDK 10.0.28000 package because Microsoft retired SDV for WDK builds newer than 26017; use CodeQL as the current static-analysis path.
 - [ ] Driver Verifier with Storport Verification on isolated sacrificial systems; kernel crash dumps triaged.
 - [ ] HLK storage, PnP, power, surprise-removal, flush/FUA, queue, alignment and stress suites pass.
+- [x] Fail-closed release tooling: `Build-AttestationPackage.ps1`, `Verify-AttestedDriverPackage.ps1` and `release.yml` now gate on the attested Storport package (Microsoft signer + evidence hashes) instead of the WDM foundation driver. Unexecuted on Windows by the authors.
 - [ ] Publisher signing, timestamp verification, revocation validation and Microsoft attestation/WHQL evidence attached.
 
 ## Data protection
+- [x] Portable C RAID-1/RAID-5 block core (`windows/JPUSD.BlockRaid`) with write-intent journal, generation-fenced superblocks, degraded I/O, rebuild and scrub is host-tested under ASan/UBSan with fault injection and crash-at-every-write recovery (see `docs/BLOCK_RAID.md`). Not connected to the Storport data plane and not hardware-validated.
+- [ ] Wire `JPUSD.BlockRaid` to a physical-member transport and the Storport service worker; prove end to end in a Windows VM.
 - [ ] Block RAID layouts/parity independently validated; WAL ordering, barriers, flush/FUA and torn writes tested on target hardware.
 - [ ] Degraded mode, rebuild throttling, scrub, latent-sector errors and interrupted rebuild tested.
 - [ ] RAID-5 tolerates one member failure only; it is not a backup.

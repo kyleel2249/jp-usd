@@ -76,6 +76,8 @@ def inspect_alcor_package(package_root: str | os.PathLike[str]) -> dict[str, Any
         if not folder.is_dir():
             continue
         for path in sorted(folder.iterdir(), key=lambda item: item.name.casefold()):
+            if path.is_symlink():
+                raise VendorFlashError(f"Vendor package contains a symbolic link where a BIN asset was expected: {path.name}")
             if not path.is_file() or path.suffix.casefold() != ".bin":
                 continue
             module_files.setdefault(path.name.casefold(), path)
@@ -131,6 +133,56 @@ def inspect_alcor_package(package_root: str | os.PathLike[str]) -> dict[str, Any
         ],
     }
 
+
+
+def inspect_chipsbank_package(package_root: str | os.PathLike[str]) -> dict[str, Any]:
+    """Inventory a supplied ChipsBank UMPTool folder without assuming its command ABI."""
+    root = Path(package_root).resolve()
+    executables = [p for p in root.rglob("*") if p.is_file() and p.name.casefold() == "umptoolv6a.exe"]
+    if len(executables) != 1:
+        raise VendorFlashError(
+            f"Expected exactly one UmpToolV6A.exe in the supplied package; found {len(executables)}."
+        )
+    assets = []
+    for path in sorted(root.rglob("*"), key=lambda item: str(item).casefold()):
+        if path.is_symlink():
+            raise VendorFlashError(f"Vendor package contains a symbolic link: {path}")
+        if not path.is_file() or path.suffix.casefold() not in {
+            ".exe", ".dll", ".bin", ".ini", ".sys", ".dat", ".cfg", ".cbm"
+        }:
+            continue
+        assets.append({
+            "path": path.relative_to(root).as_posix(),
+            "kind": path.suffix.casefold().lstrip("."),
+            "size_bytes": path.stat().st_size,
+            "sha256": _sha256(path),
+        })
+    kinds = {item["kind"] for item in assets}
+    has_companions = any(item["kind"] == "dll" for item in assets)
+    has_firmware = any(item["kind"] in {"bin", "cbm"} for item in assets)
+    has_configuration = any(item["kind"] in {"ini", "dat", "cfg"} for item in assets)
+    has_driver = any(item["kind"] == "sys" for item in assets)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "catalog_kind": "vendor_flash_metadata_only",
+        "manufacturer": "ChipsBank",
+        "package": "UMPTool V6A",
+        "version": "V6A (embedded product version requires PE resource verification)",
+        "controller_family": "ChipsBank (exact family not established by package inventory)",
+        "package_root": str(root),
+        "assets": assets,
+        "source_package_complete": bool(has_companions and has_firmware and has_configuration and has_driver),
+        "coverage": {
+            "companion_libraries_present": has_companions,
+            "firmware_or_flash_database_present": has_firmware,
+            "configuration_present": has_configuration,
+            "kernel_driver_present": has_driver,
+        },
+        "notes": [
+            "This inventory records supplied files and hashes only; it does not infer firmware compatibility.",
+            "No ChipsBank command is invoked and no firmware is selected or programmed.",
+        ],
+    }
 
 def write_catalog(catalog: dict[str, Any], destination: str | os.PathLike[str]) -> Path:
     if catalog.get("schema_version") != SCHEMA_VERSION:

@@ -5,6 +5,7 @@ from pathlib import Path
 from jpstorage.vendor_flash import (
     VendorFlashError,
     inspect_alcor_package,
+    inspect_chipsbank_package,
     load_catalog,
     resolve_alcor_module,
     write_catalog,
@@ -58,6 +59,17 @@ class VendorFlashTests(unittest.TestCase):
         (self.root / "UfdApi/UfdApi_X3/CTL/28/BIN/Flash_A.bin").write_bytes(b"changed")
         with self.assertRaises(VendorFlashError):
             resolve_alcor_module(catalog, self.root, "Flash_A.bin")
+
+
+    def test_chipsbank_exe_only_is_reported_incomplete(self):
+        package = self.root / "chipsbank"
+        package.mkdir()
+        (package / "UmpToolV6A.exe").write_bytes(b"test executable")
+        catalog = inspect_chipsbank_package(package)
+        self.assertEqual(catalog["manufacturer"], "ChipsBank")
+        self.assertFalse(catalog["source_package_complete"])
+        self.assertFalse(catalog["coverage"]["companion_libraries_present"])
+        self.assertEqual(len(catalog["assets"]), 1)
 
     def test_catalog_round_trip(self):
         catalog = inspect_alcor_package(self.root)

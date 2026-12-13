@@ -19,6 +19,7 @@ from .firmware import FirmwareCatalog, FirmwareError, FirmwareManager
 from .metrics import render_metrics
 from .scrub import Scrubber
 from .topology import StorageTopologyCatalog
+from .manufacturing import ManufacturingRegistry, controller_catalog
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -87,6 +88,7 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                  scrubber: Scrubber | None = None, firmware: FirmwareManager | None = None,
                  firmware_enabled: bool = False):
     topology = StorageTopologyCatalog(engine.root / "topology")
+    manufacturing = ManufacturingRegistry(engine.root / "manufacturing", topology, engine.audit)
     throttle = throttle or AuthThrottle()
     scrubber = scrubber or Scrubber(engine)
     firmware = firmware or FirmwareManager(topology, FirmwareCatalog(engine.root / "firmware-catalog.json"),
@@ -220,6 +222,13 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                     return self.send_json(200, scrubber.status())
                 if route == "/api/topology":
                     return self.send_json(200, topology.topology())
+                if route == "/api/manufacturing/controllers":
+                    return self.send_json(200, {"count": len(controller_catalog()), "controllers": controller_catalog()})
+                if route == "/api/manufacturing/devices":
+                    return self.send_json(200, {"devices": manufacturing.devices()})
+                if route.startswith("/api/manufacturing/devices/"):
+                    uid = unquote(route[len("/api/manufacturing/devices/"):])
+                    return self.send_json(200, manufacturing.device(uid))
                 if route == "/api/firmware/advisories":
                     return self.send_json(200, firmware.advisories())
                 if route.startswith("/api/firmware/advisory/"):
@@ -254,6 +263,24 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                 return self.send_json(404, {"error": "object not found"})
             return self.send_json(200, result)
 
+        def do_PUT(self):
+            if not self.authorized():
+                return
+            route = urlparse(self.path).path
+            try:
+                body = self.read_body()
+                parts = route.strip("/").split("/")
+                if len(parts) == 6 and parts[:3] == ["api", "manufacturing", "devices"] and parts[4] == "profiles" and parts[5] in {"firmware", "provisioning"}:
+                    return self.send_json(200, manufacturing.update_profile(
+                        unquote(parts[3]), parts[5], body["profile"], body.get("expected_revision")))
+                return self.send_json(404, {"error": "not found"})
+            except KeyError as exc:
+                return self.send_json(404, {"error": str(exc)})
+            except (TypeError, ValueError, OSError) as exc:
+                return self.send_json(400, {"error": str(exc)})
+            except Exception as exc:
+                return self.send_json(409, {"error": str(exc)})
+
         def do_POST(self):
             if not self.authorized():
                 return
@@ -271,7 +298,9 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                 if len(parts) == 4 and parts[:2] == ["api", "objects"]:
                     return self.object_action(parts[2], parts[3], body)
                 if route == "/api/topology/inventory":
-                    return self.send_json(200, topology.import_inventory(body["inventory"]))
+                    imported = topology.import_inventory(body["inventory"])
+                    imported["manufacturing"] = manufacturing.sync_inventory(body["inventory"])
+                    return self.send_json(200, imported)
                 if route == "/api/topology/pools":
                     return self.send_json(201, topology.create_pool(body["name"],
                                                                      layout=body.get("layout", "span")))
@@ -291,6 +320,12 @@ def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrott
                     return self.send_json(200, result)
                 if route == "/api/firmware/inspect":
                     return self.send_json(200, firmware.inspect(str(body["unique_id"])))
+                if len(parts) == 6 and parts[:3] == ["api", "manufacturing", "devices"] and parts[4] == "profiles" and parts[5] in {"firmware", "provisioning"}:
+                    return self.send_json(200, manufacturing.update_profile(unquote(parts[3]), parts[5], body["profile"], body.get("expected_revision")))
+                if len(parts) == 5 and parts[:3] == ["api", "manufacturing", "devices"] and parts[4] == "firmware-history":
+                    return self.send_json(201, manufacturing.add_firmware_version(unquote(parts[3]), body.get("version"), image_sha256=body.get("image_sha256"), source=body.get("source", "operator"), status=body.get("status", "RECORDED"), notes=body.get("notes", "")))
+                if len(parts) == 5 and parts[:3] == ["api", "manufacturing", "devices"] and parts[4] == "tests":
+                    return self.send_json(201, manufacturing.add_test(unquote(parts[3]), body.get("test_name"), body.get("status"), body.get("results"), body.get("operator", "")))
                 if route == "/api/firmware/apply":
                     execute = body.get("execute", False)
                     if not isinstance(execute, bool):

@@ -34,6 +34,14 @@ The console tests a drive's real capacity, and `windows/LocalDrive.ps1` presents
 
 The current firmware manager supports inspection and guarded updates using verified vendor images; it is not a generic firmware binary patcher/compiler. Model-specific custom firmware editing requires a controller/SoC-specific source/build adapter, signed reproducible builds and a recovery procedure. See `docs/PROVISIONING.md` for the staged manufacturing workflow and required hardware profile.
 
+## Manufacturing identity, controller catalog and per-drive lifecycle
+
+The authenticated service catalogs 200+ supplied controller/chipset/HBA/RAID models and auto-creates a manufacturing record when inventory imports a drive with a stable unique ID and serial. Each record contains a stable JP-USD device ID, hardware fingerprint and evidence-based controller identification (IDENTIFIED / AMBIGUOUS / UNIDENTIFIED), editable revisioned firmware and provisioning profiles, firmware-version history, and append-only manufacturing test records. See `docs/MANUFACTURING_PLATFORM.md`.
+
+Controller catalog membership is not a claim that the hardware is detected. Exact model strings must be present in controller/PCI/PnP evidence; a disk brand or marketing model alone is insufficient. Unknown hardware remains explicitly UNIDENTIFIED. Firmware profiles are engineering manifests, not generic binary patchers or flashers; controller-specific SDKs, board/flash layouts, reproducible builds, signing and recovery are required before real firmware deployment.
+
+API: `GET /api/manufacturing/controllers`, `GET /api/manufacturing/devices`, `GET /api/manufacturing/devices/{unique_id}`, `PUT /api/manufacturing/devices/{unique_id}/profiles/{firmware|provisioning}`, `POST /api/manufacturing/devices/{unique_id}/firmware-history`, and `POST /api/manufacturing/devices/{unique_id}/tests`.
+
 ## Reference storage engine
 SQLite WAL/FULL metadata, whole-file allocation, synchronous file replicas, streaming SHA-256 checks, staged writes, expected-replica metadata, interrupted transaction reconciliation, hash-chained audit log and a file-backed RAID-5 WAL reference backend with tests. These are userspace reference components, not a kernel-integrated block-storage implementation.
 

@@ -12,12 +12,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import maintenance
+from . import __version__, maintenance
+from .auth_guard import AuthThrottle
 from .engine import StorageEngine
+from .metrics import render_metrics
+from .scrub import Scrubber
 from .topology import StorageTopologyCatalog
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+UI_CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 
 
 class ThreadingHTTPServerV6(ThreadingHTTPServer):
@@ -74,11 +82,14 @@ def absolute_path(value) -> str:
     return value
 
 
-def make_handler(engine: StorageEngine, control_token: str):
+def make_handler(engine: StorageEngine, control_token: str, throttle: AuthThrottle | None = None,
+                 scrubber: Scrubber | None = None):
     topology = StorageTopologyCatalog(engine.root / "topology")
+    throttle = throttle or AuthThrottle()
+    scrubber = scrubber or Scrubber(engine)
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "JPUSD-Control/0.3"
+        server_version = "JPUSD-Control/0.4"
 
         def _origin(self):
             origin = self.headers.get("Origin", "")
@@ -87,28 +98,52 @@ def make_handler(engine: StorageEngine, control_token: str):
                 return origin
             return None
 
-        def send_json(self, code, data):
-            raw = json.dumps(data, default=str).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
+        def _common_headers(self):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             origin = self._origin()
             if origin:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
+
+        def send_json(self, code, data, headers=None):
+            raw = json.dumps(data, default=str).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self._common_headers()
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def send_text(self, code, text, content_type="text/plain; version=0.0.4; charset=utf-8"):
+            raw = text.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(raw)))
+            self._common_headers()
             self.end_headers()
             self.wfile.write(raw)
 
         def authorized(self):
+            client = self.client_address[0]
+            wait = throttle.blocked_for(client)
+            if wait > 0:
+                retry = str(int(wait) + 1)
+                self.send_json(429, {"error": "Too many failed authentication attempts.",
+                                     "retry_after_seconds": int(retry)}, {"Retry-After": retry})
+                return False
             scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
             if scheme.lower() != "bearer" or not supplied:
                 self.send_json(401, {"error": "Bearer token required."})
                 return False
             if not hmac.compare_digest(supplied.encode("utf-8"), control_token.encode("utf-8")):
+                throttle.record_failure(client)
                 self.send_json(403, {"error": "Invalid control token."})
                 return False
+            throttle.record_success(client)
             return True
 
         def read_body(self):
@@ -125,6 +160,11 @@ def make_handler(engine: StorageEngine, control_token: str):
             if not isinstance(body, dict):
                 raise ValueError("JSON request body must be an object.")
             return body
+
+        def read_optional_body(self):
+            if int(self.headers.get("Content-Length") or 0) < 1:
+                return {}
+            return self.read_body()
 
         def do_OPTIONS(self):
             origin = self._origin()
@@ -157,14 +197,23 @@ def make_handler(engine: StorageEngine, control_token: str):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", UI_CONTENT_SECURITY_POLICY)
                 self.end_headers()
                 self.wfile.write(content)
                 return
+            if route == "/api/health":
+                # Liveness probe: deliberately exposes nothing beyond "the service is up".
+                return self.send_json(200, {"status": "ok", "version": __version__})
             if not self.authorized():
                 return
             try:
                 if route == "/api/status":
                     return self.send_json(200, engine.status())
+                if route == "/api/metrics":
+                    return self.send_text(200, render_metrics(engine.status(), scrubber.status()))
+                if route == "/api/scrub":
+                    return self.send_json(200, scrubber.status())
                 if route == "/api/topology":
                     return self.send_json(200, topology.topology())
                 if route == "/api/members":
@@ -200,8 +249,15 @@ def make_handler(engine: StorageEngine, control_token: str):
                 return
             route = urlparse(self.path).path
             try:
-                body = self.read_body()
+                body = self.read_optional_body() if route == "/api/scrub" else self.read_body()
                 parts = route.strip("/").split("/")
+                if route == "/api/scrub":
+                    repair = body.get("auto_repair")
+                    if repair is not None and not isinstance(repair, bool):
+                        raise ValueError("auto_repair must be true or false.")
+                    if scrubber.trigger(auto_repair=repair):
+                        return self.send_json(202, {"started": True})
+                    return self.send_json(409, {"started": False, "error": "A scrub is already running."})
                 if len(parts) == 4 and parts[:2] == ["api", "objects"]:
                     return self.object_action(parts[2], parts[3], body)
                 if route == "/api/topology/inventory":
@@ -245,23 +301,35 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--token-file", default=None)
+    parser.add_argument("--scrub-interval", type=float, default=0.0,
+                        help="Seconds between automatic integrity scrubs (0 disables; default 0).")
+    parser.add_argument("--scrub-auto-repair", action="store_true",
+                        help="Let scheduled scrubs repair damaged replicas from healthy copies.")
     args = parser.parse_args()
     if args.host not in ALLOWED_LOOPBACK_HOSTS:
         parser.error("API must bind to a loopback address.")
+    if args.scrub_interval < 0:
+        parser.error("--scrub-interval cannot be negative.")
     root = Path(args.root).expanduser().resolve()
     token_path = Path(args.token_file).expanduser() if args.token_file else root / "control.token"
     token = load_or_create_token(token_path)
     ipv6 = ":" in args.host
     server_class = ThreadingHTTPServerV6 if ipv6 else ThreadingHTTPServer
-    server = server_class((args.host, args.port), make_handler(StorageEngine(root), token))
+    engine = StorageEngine(root)
+    scrubber = Scrubber(engine, interval_seconds=args.scrub_interval, auto_repair=args.scrub_auto_repair)
+    server = server_class((args.host, args.port), make_handler(engine, token, scrubber=scrubber))
     server.daemon_threads = True
     shown = f"[{args.host}]" if ipv6 else args.host
     print(f"JP-USD authenticated service listening on http://{shown}:{args.port}")
+    if scrubber.start():
+        print(f"Scheduled integrity scrub every {args.scrub_interval:g}s"
+              f"{' with auto-repair' if args.scrub_auto_repair else ''}.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        scrubber.stop()
         server.server_close()
 
 

@@ -91,15 +91,24 @@ jobs:
             if ((Get-Item $file).Length -le 0) { throw "Published EXE is empty: $file" }
           }
           Compress-Archive -Path artifacts/package/* -DestinationPath artifacts/JP-USD-Windows-x64.zip -Force
-      - name: Upload portable Windows application
+      - name: Save compiled executables in windows/build
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path windows/build) { Remove-Item windows/build -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path windows/build | Out-Null
+          Copy-Item artifacts/package/desktop/JPUSD.Desktop.exe windows/build/JPUSD.Desktop.exe
+          Copy-Item artifacts/package/service/JPUSD.Service.exe windows/build/JPUSD.Service.exe
+          Copy-Item artifacts/package/pool/JPUSD.PoolService.exe windows/build/JPUSD.PoolService.exe
+          Copy-Item artifacts/JP-USD-Windows-x64.zip windows/build/JP-USD-Windows-x64.zip
+          Copy-Item artifacts/package/BUILD-MANIFEST.txt windows/build/BUILD-MANIFEST.txt
+          foreach ($exe in Get-ChildItem windows/build -Filter *.exe) {
+            if ($exe.Length -le 0) { throw "Compiled executable is empty: $($exe.FullName)" }
+          }
+      - name: Upload portable Windows application and windows/build outputs
         uses: actions/upload-artifact@v7
         with:
           name: JP-USD-Portable-Windows-x64-${{ github.sha }}
-          path: |
-            artifacts/JP-USD-Windows-x64.zip
-            artifacts/package/service/JPUSD.Service.exe
-            artifacts/package/desktop/JPUSD.Desktop.exe
-            artifacts/package/pool/JPUSD.PoolService.exe
-            artifacts/package/BUILD-MANIFEST.txt
+          path: windows/build/**
           if-no-files-found: error
           retention-days: 30

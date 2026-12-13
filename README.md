@@ -14,7 +14,7 @@ Download the latest **Portable Windows application package** artifact from the r
 
 The application does not install files into `C:\\Windows` or `Program Files`, does not register a Windows service, does not create an installer registry key, and does not require UAC elevation. The desktop starts its companion control process from the extracted `service` folder and stops that process when the desktop closes. Keep the extracted folder structure intact: `desktop`, `service`, and `pool` must remain alongside the launcher.
 
-JP-USD's file-pool database and authentication token remain in the current user's `%USERPROFILE%\\.jp-usd` data directory so they persist independently of the folder used to launch the app. This is a portable user-mode application, not a kernel driver or a production virtual block device. Some advanced Windows storage operations may still require administrator privileges and remain unavailable unless their safety gates are satisfied.
+JP-USD's file-pool database, configuration, logs, and authentication token are stored in the package's `data` folder beside the application. Keep that folder with the application when moving it to another drive or computer. This is a portable user-mode application, not a kernel driver or a production virtual block device. Some advanced Windows storage operations may still require administrator privileges and remain unavailable unless their safety gates are satisfied.
 
 The CI package is currently unsigned. Windows SmartScreen may show an unknown-publisher warning; do not bypass security warnings unless you have verified the artifact and its provenance.
  

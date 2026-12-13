@@ -18,6 +18,46 @@ try {
     }
 } catch { $inventoryWarning = "Win32_DiskDrive media classification unavailable: $($_.Exception.Message)" }
 
+$legacyDevices = @{}
+try {
+    foreach ($device in (Get-CimInstance -ClassName Win32_DiskDrive -ErrorAction Stop)) {
+        $legacyDevices[[int]$device.Index] = $device
+    }
+} catch { $inventoryWarning = "Win32_DiskDrive PnP identity unavailable: $($_.Exception.Message)" }
+
+function Get-ControllerEvidence([string]$InstanceId) {
+    $result = [ordered]@{
+        pnpDeviceId = $InstanceId
+        parentPnpIds = @()
+        hardwareIds = @()
+        controllerName = ""
+        pciVendorId = ""
+        pciDeviceId = ""
+    }
+    if (-not $InstanceId) { return [pscustomobject]$result }
+    $current = $InstanceId
+    for ($depth = 0; $depth -lt 6 -and $current; $depth++) {
+        try {
+            $parent = Get-PnpDeviceProperty -InstanceId $current -KeyName 'DEVPKEY_Device_Parent' -ErrorAction Stop
+            $hardware = Get-PnpDeviceProperty -InstanceId $current -KeyName 'DEVPKEY_Device_HardwareIds' -ErrorAction SilentlyContinue
+            $device = Get-PnpDevice -InstanceId $current -ErrorAction SilentlyContinue
+            if ($depth -gt 0) { $result.parentPnpIds += $current }
+            if ($hardware.Data) { $result.hardwareIds += @($hardware.Data) }
+            if ($depth -gt 0 -and $device.FriendlyName -and -not $result.controllerName) {
+                $result.controllerName = [string]$device.FriendlyName
+            }
+            if ($current -match 'VEN_([0-9A-F]{4}).*DEV_([0-9A-F]{4})') {
+                $result.pciVendorId = $Matches[1]
+                $result.pciDeviceId = $Matches[2]
+            }
+            $current = [string]$parent.Data
+        } catch { break }
+    }
+    $result.hardwareIds = @($result.hardwareIds | Select-Object -Unique)
+    $result.parentPnpIds = @($result.parentPnpIds | Select-Object -Unique)
+    return [pscustomobject]$result
+}
+
 $inventory = [ordered]@{
     collectedAtUtc = [DateTime]::UtcNow.ToString("o")
     computerName = $env:COMPUTERNAME
@@ -31,12 +71,21 @@ if ($inventoryWarning) { $inventory.warnings += $inventoryWarning }
 
 try {
     foreach ($d in (Get-Disk -ErrorAction Stop)) {
+        $legacy = $legacyDevices[[int]$d.Number]
+        $controllerEvidence = Get-ControllerEvidence ([string]$legacy.PNPDeviceID)
         $inventory.disks += [pscustomobject]@{
             number = $d.Number
             friendlyName = $d.FriendlyName
             serialNumber = $d.SerialNumber
             uniqueId = $d.UniqueId
             uniqueIdFormat = $d.UniqueIdFormat
+            pnpDeviceId = [string]$legacy.PNPDeviceID
+            controllerName = $controllerEvidence.controllerName
+            controllerPnpId = if ($controllerEvidence.parentPnpIds.Count -gt 0) { $controllerEvidence.parentPnpIds[0] } else { "" }
+            parentPnpIds = @($controllerEvidence.parentPnpIds)
+            hardwareIds = @($controllerEvidence.hardwareIds)
+            pciVendorId = $controllerEvidence.pciVendorId
+            pciDeviceId = $controllerEvidence.pciDeviceId
             busType = [string]$d.BusType
             partitionStyle = [string]$d.PartitionStyle
             sizeBytes = [uint64]$d.Size

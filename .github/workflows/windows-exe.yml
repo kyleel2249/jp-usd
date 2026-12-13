@@ -31,7 +31,7 @@ jobs:
           $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
           if (-not $project.SelectSingleNode('//m:DriverType[text()="WDM"]',$ns)) { throw 'WDK project must declare WDM driver type.' }
           if (-not (Test-Path windows/JPUSD.Driver/JPUSD.Driver.c)) { throw 'WDK foundation source is missing.' }
-          foreach ($scriptPath in @('windows/Configure-StorportLab.ps1','windows/StorageSpacesBackend.ps1','windows/PhysicalExtentProvider.ps1','windows/LocalDrive.ps1','windows/DriveManager.ps1','windows/Provision-Drive.ps1','windows/CapacityManager.ps1','windows/RepairManager.ps1')) {
+          foreach ($scriptPath in @('windows/Configure-StorportLab.ps1','windows/StorageSpacesBackend.ps1','windows/PhysicalExtentProvider.ps1','windows/LocalDrive.ps1','windows/DriveManager.ps1','windows/Provision-Drive.ps1','windows/CapacityManager.ps1','windows/RepairManager.ps1','windows/Get-StorageInventory.ps1')) {
             $tokens = $null
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath), [ref]$tokens, [ref]$parseErrors) | Out-Null

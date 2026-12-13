@@ -244,7 +244,9 @@ def identify_controller(evidence):
     if not isinstance(evidence, dict):
         evidence = {}
     fields = ("controller_model", "controller_name", "controller", "hardware_ids",
-              "pci_vendor_id", "pci_device_id", "pnp_device_id", "controller_pnp_id")
+              "pci_vendor_id", "pci_device_id", "pnp_device_id", "controller_pnp_id",
+              "controllerPnpId", "controllerName", "parentPnpIds", "hardwareIds",
+              "pciVendorId", "pciDeviceId", "pnpDeviceId")
     text = " ".join(str(evidence.get(k, "")) for k in fields).casefold()
     # Prefer longest specific model names over broad manufacturer labels.
     matches = [n for n in CONTROLLER_NAMES if len(n) > 8 and n.casefold() in text]
@@ -344,10 +346,13 @@ class ManufacturingRegistry:
                     "capacity_bytes": int(disk.get("sizeBytes") or 0),
                     "logical_sector": int(disk.get("logicalSectorSize") or 0),
                     "physical_sector": int(disk.get("physicalSectorSize") or 0),
-                    "hardware_ids": evidence.get("hardware_ids") or evidence.get("hardwareIds") or [],
                     "pnp_device_id": str(evidence.get("pnp_device_id") or evidence.get("pnpDeviceId") or ""),
-                    "pci_vendor_id": str(evidence.get("pci_vendor_id") or ""),
-                    "pci_device_id": str(evidence.get("pci_device_id") or ""),
+                    "controller_name": str(evidence.get("controller_name") or evidence.get("controllerName") or ""),
+                    "controller_pnp_id": str(evidence.get("controller_pnp_id") or evidence.get("controllerPnpId") or ""),
+                    "parent_pnp_ids": evidence.get("parent_pnp_ids") or evidence.get("parentPnpIds") or [],
+                    "hardware_ids": evidence.get("hardware_ids") or evidence.get("hardwareIds") or [],
+                    "pci_vendor_id": str(evidence.get("pci_vendor_id") or evidence.get("pciVendorId") or ""),
+                    "pci_device_id": str(evidence.get("pci_device_id") or evidence.get("pciDeviceId") or ""),
                 }
                 fingerprint = self._fingerprint(identity)
                 old = db.execute("SELECT hardware_fingerprint,firmware_version FROM devices WHERE unique_id=?", (uid,)).fetchone()

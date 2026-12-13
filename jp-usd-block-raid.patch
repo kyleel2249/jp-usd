@@ -1,0 +1,2076 @@
+From f7dd9be06b17bf175e3b3a39b165eb2e235614af Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 23:46:43 +0000
+Subject: [PATCH] Add block RAID core, production Storport package flavor and
+ attestation/validation tooling
+
+- windows/JPUSD.BlockRaid: portable RAID-1/RAID-5 engine (write-intent journal,
+  generation-fenced superblocks, degraded I/O, rebuild, scrub) + 559k-check test
+  suite under ASan/UBSan with crash-at-every-write recovery
+- Production Storport package flavor (distinct hardware ID, lab data plane forced off)
+- Build-AttestationPackage.ps1, Verify-AttestedDriverPackage.ps1, windows/validation/*
+- release.yml: gate on Microsoft-attested Storport package instead of WDM foundation driver
+- Docs: BLOCK_RAID, ATTESTATION_AND_VALIDATION, status and gate updates
+---
+ .github/workflows/release.yml                 |  24 +-
+ .github/workflows/windows-wdk.yml             |  29 +-
+ README.md                                     |   6 +-
+ docs/ATTESTATION_AND_VALIDATION.md            |  45 ++
+ docs/BLOCK_RAID.md                            |  52 ++
+ docs/IMPLEMENTATION_STATUS.md                 |   7 +
+ docs/PRODUCTION_RELEASE_GATES.md              |   4 +
+ docs/release-evidence/README.md               |  14 +
+ driver/RELEASE_BLOCKERS.md                    |  21 +-
+ tests/blockraid_tests.c                       | 458 +++++++++++++
+ tests/run_native_tests.sh                     |   4 +-
+ windows/Build-AttestationPackage.ps1          |  82 +++
+ windows/Build-Wdk.ps1                         |  16 +-
+ windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c     | 614 ++++++++++++++++++
+ windows/JPUSD.BlockRaid/JPUSD.BlockRaid.h     | 107 +++
+ windows/JPUSD.Storport/JPUSD.Storport.inf     |  65 ++
+ windows/JPUSD.Storport/JPUSD.Storport.vcxproj |   9 +-
+ windows/Test-WdkEnvironment.ps1               |  12 +-
+ windows/Verify-AttestedDriverPackage.ps1      |  48 ++
+ .../validation/Collect-ValidationEvidence.ps1 |  51 ++
+ windows/validation/Enable-DriverVerifier.ps1  |  31 +
+ windows/validation/Invoke-LabSmokeTest.ps1    |  58 ++
+ 22 files changed, 1725 insertions(+), 32 deletions(-)
+ create mode 100644 docs/ATTESTATION_AND_VALIDATION.md
+ create mode 100644 docs/BLOCK_RAID.md
+ create mode 100644 tests/blockraid_tests.c
+ create mode 100644 windows/Build-AttestationPackage.ps1
+ create mode 100644 windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c
+ create mode 100644 windows/JPUSD.BlockRaid/JPUSD.BlockRaid.h
+ create mode 100644 windows/JPUSD.Storport/JPUSD.Storport.inf
+ create mode 100644 windows/Verify-AttestedDriverPackage.ps1
+ create mode 100644 windows/validation/Collect-ValidationEvidence.ps1
+ create mode 100644 windows/validation/Enable-DriverVerifier.ps1
+ create mode 100644 windows/validation/Invoke-LabSmokeTest.ps1
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 5d71f16..b8afb45 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -39,14 +39,17 @@ jobs:
+           $evidence='docs/release-evidence/PRODUCTION_APPROVED.md'
+           if (-not (Test-Path $evidence)) { throw 'Release blocked: independent production validation evidence is missing.' }
+           if (-not (Select-String -Path $evidence -Pattern '^APPROVED=YES$' -Quiet)) { throw 'Release blocked: evidence file does not contain the exact approval marker.' }
+-      - name: Require installable driver package
++      - name: Require Microsoft-attested driver package
+         shell: powershell
+         run: |
+-          $required=@('windows/JPUSD.Driver/package/JPUSD.inf','windows/JPUSD.Driver/package/JPUSD.cat')
+-          foreach($file in $required){if(-not(Test-Path $file)){throw "Release blocked: missing installable driver package component: $file"}}
+-      - name: Build WDK driver
++          $required=@('windows/JPUSD.Storport/attested/JPUSD.Storport.sys','windows/JPUSD.Storport/attested/JPUSD.Storport.inf','windows/JPUSD.Storport/attested/JPUSD.Storport.cat')
++          foreach($file in $required){if(-not(Test-Path $file)){throw "Release blocked: missing Microsoft-attested driver package component: $file"}}
++      - name: Verify attested package against independent approval evidence
+         shell: powershell
+-        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
++        run: .\windows\Verify-AttestedDriverPackage.ps1 -PackageDirectory windows/JPUSD.Storport/attested -EvidenceFile docs/release-evidence/PRODUCTION_APPROVED.md
++      - name: Build Production-flavor driver (compile and INF verification gate)
++        shell: powershell
++        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64 -PackageFlavor Production
+       - name: Publish Windows service and desktop
+         shell: powershell
+         run: |
+@@ -80,8 +83,6 @@ jobs:
+             if(-not $signtoolPath){throw 'Windows SDK signtool.exe was not found on the release runner.'}
+             $signtool=$signtoolPath.FullName
+             $files=@(
+-              'artifacts/driver/Release/JPUSD.Foundation.sys',
+-              'windows/JPUSD.Driver/package/JPUSD.cat',
+               'artifacts/package/service/JPUSD.Service.exe',
+               'artifacts/package/desktop/JPUSD.Desktop.exe',
+               'dist/JPUSD.PoolService.exe'
+@@ -90,8 +91,7 @@ jobs:
+               if(-not(Test-Path $file)){throw "Release artifact missing: $file"}
+               & $signtool sign /f $pfx /p $env:JPUSD_SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file
+               if($LASTEXITCODE -ne 0){throw "Signing failed: $file"}
+-              if($file.EndsWith('.sys') -or $file.EndsWith('.cat')) { & $signtool verify /kp /v $file }
+-              else { & $signtool verify /pa /v $file }
++              & $signtool verify /pa /v $file
+               if($LASTEXITCODE -ne 0){throw "Signature verification failed: $file"}
+             }
+           } finally { if(Test-Path $pfx){Remove-Item $pfx -Force} }
+@@ -100,9 +100,9 @@ jobs:
+         run: |
+           $out='artifacts/release'
+           New-Item -ItemType Directory -Force -Path "$out/service","$out/desktop","$out/pool","$out/driver" | Out-Null
+-          Copy-Item artifacts/driver/Release/JPUSD.Foundation.sys "$out/driver"
+-          Copy-Item windows/JPUSD.Driver/package/JPUSD.inf "$out/driver"
+-          Copy-Item windows/JPUSD.Driver/package/JPUSD.cat "$out/driver"
++          Copy-Item windows/JPUSD.Storport/attested/JPUSD.Storport.sys "$out/driver"
++          Copy-Item windows/JPUSD.Storport/attested/JPUSD.Storport.inf "$out/driver"
++          Copy-Item windows/JPUSD.Storport/attested/JPUSD.Storport.cat "$out/driver"
+           Copy-Item artifacts/package/service/JPUSD.Service.exe "$out/service"
+           Copy-Item artifacts/package/desktop/JPUSD.Desktop.exe "$out/desktop"
+           Copy-Item dist/JPUSD.PoolService.exe "$out/pool"
+diff --git a/.github/workflows/windows-wdk.yml b/.github/workflows/windows-wdk.yml
+index 57606ae..f16e9b6 100644
+--- a/.github/workflows/windows-wdk.yml
++++ b/.github/workflows/windows-wdk.yml
+@@ -2,9 +2,9 @@ name: Windows WDK driver build
+ on:
+   push:
+     branches: [main]
+-    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','tests/storport_request_engine_tests.c','tests/transport_tests.c','windows/JPUSD.Storport/JPUSD.RequestEngine.c','windows/JPUSD.Storport/JPUSD.RequestEngine.h','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
++    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','windows/JPUSD.BlockRaid/**','tests/blockraid_tests.c','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','tests/storport_request_engine_tests.c','tests/transport_tests.c','windows/JPUSD.Storport/JPUSD.RequestEngine.c','windows/JPUSD.Storport/JPUSD.RequestEngine.h','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+   pull_request:
+-    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','tests/storport_request_engine_tests.c','tests/transport_tests.c','windows/JPUSD.Storport/JPUSD.RequestEngine.c','windows/JPUSD.Storport/JPUSD.RequestEngine.h','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
++    paths: ['windows/JPUSD.Driver/**','windows/JPUSD.Storport/**','windows/JPUSD.BlockRaid/**','tests/blockraid_tests.c','tests/scsi_protocol_tests.c','tests/storport_service_protocol_tests.c','tests/storport_request_engine_tests.c','tests/transport_tests.c','windows/JPUSD.Storport/JPUSD.RequestEngine.c','windows/JPUSD.Storport/JPUSD.RequestEngine.h','windows/Build-Wdk.ps1','windows/Test-WdkEnvironment.ps1','.github/workflows/windows-wdk.yml']
+   workflow_dispatch:
+ permissions:
+   contents: read
+@@ -30,6 +30,18 @@ jobs:
+           $cmd = 'call "' + $devCmd + '" -arch=x64 && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Driver tests\scsi_protocol_tests.c windows\JPUSD.Driver\JPUSD.ScsiProtocol.c /Fe:artifacts\scsi-tests\scsi_protocol_tests.exe && artifacts\scsi-tests\scsi_protocol_tests.exe && cl.exe /nologo /W4 /WX /TC /I windows\JPUSD.Storport tests\storport_service_protocol_tests.c /Fe:artifacts\scsi-tests\storport_service_protocol_tests.exe && artifacts\scsi-tests\storport_service_protocol_tests.exe && cl.exe /nologo /W4 /WX /TC /DJPUSD_REQUEST_ENGINE_USER_TEST /I windows\JPUSD.Storport tests\storport_request_engine_tests.c windows\JPUSD.Storport\JPUSD.RequestEngine.c /Fe:artifacts\scsi-tests\storport_request_engine_tests.exe && artifacts\scsi-tests\storport_request_engine_tests.exe && cl.exe /nologo /W4 /WX /TC /DJPUSD_REQUEST_ENGINE_USER_TEST /I windows\JPUSD.Storport tests\transport_tests.c windows\JPUSD.Storport\JPUSD.Transport.c windows\JPUSD.Storport\JPUSD.RequestEngine.c /Fe:artifacts\scsi-tests\transport_tests.exe && artifacts\scsi-tests\transport_tests.exe'
+           cmd.exe /d /s /c $cmd
+           if ($LASTEXITCODE -ne 0) { throw 'SCSI CDB or Storport control-protocol compile/regression tests failed.' }
++      - name: Compile and run block RAID core tests with MSVC
++        shell: powershell
++        run: |
++          New-Item -ItemType Directory -Force artifacts/raid-tests | Out-Null
++          $vswhere = Join-Path $env:ProgramFiles 'Microsoft Visual Studio\Installer\vswhere.exe'
++          if (-not (Test-Path $vswhere)) { $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe' }
++          $vs = & $vswhere -latest -products '*' -property installationPath
++          if (-not $vs) { throw 'Visual Studio installation was not found.' }
++          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
++          $cmd = 'call "' + $devCmd + '" -arch=x64 && cl.exe /nologo /W4 /TC /I windows\JPUSD.BlockRaid tests\blockraid_tests.c windows\JPUSD.BlockRaid\JPUSD.BlockRaid.c /Fe:artifacts\raid-tests\blockraid_tests.exe && artifacts\raid-tests\blockraid_tests.exe'
++          cmd.exe /d /s /c $cmd
++          if ($LASTEXITCODE -ne 0) { throw 'Block RAID core MSVC compile or regression tests failed.' }
+       - name: Verify WDK project and build prerequisites
+         shell: powershell
+         run: .\windows\Test-WdkEnvironment.ps1
+@@ -48,3 +60,16 @@ jobs:
+             artifacts/driver/storport/Release/JPUSD.Storport/JPUSD.Storport.Lab.cat
+           if-no-files-found: error
+           retention-days: 14
++      - name: Build Production-flavor Storport package (compile, ApiValidator, InfVerif)
++        shell: powershell
++        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64 -PackageFlavor Production
++      - name: Publish unsigned attestation input
++        uses: actions/upload-artifact@v4
++        with:
++          name: jpusd-wdk-production-unsigned-${{ github.sha }}
++          path: |
++            artifacts/driver/storport/Release/JPUSD.Storport/JPUSD.Storport.sys
++            artifacts/driver/storport/Release/JPUSD.Storport/JPUSD.Storport.inf
++            artifacts/driver/storport/Release/JPUSD.Storport/JPUSD.Storport.cat
++          if-no-files-found: error
++          retention-days: 14
+diff --git a/README.md b/README.md
+index 24cad98..14e9589 100644
+--- a/README.md
++++ b/README.md
+@@ -48,5 +48,9 @@ pool capacity remains zero until a validated block backend reserves extents.
+ No physical disk is formatted or modified by inventory import or topology
+ assignment. The file-backed `ExtentBlockPool` remains a test/reference engine.
+ 
++## Block RAID core and release tooling
++
++`windows/JPUSD.BlockRaid` is a portable C RAID-1/RAID-5 block engine with a write-intent journal, generation-fenced superblocks, degraded I/O, rebuild and scrub, host-tested with fault injection (`docs/BLOCK_RAID.md`). A Production Storport package flavor, attestation CAB builder, attested-package verifier and Windows validation scripts are in `windows/` (`docs/ATTESTATION_AND_VALIDATION.md`). None of this is hardware-validated or Microsoft-approved.
++
+ ## Production blockers
+-No real Storport/KMDF virtual storage driver, no OS-visible pooled block device, no production block RAID, no Driver Verifier/Static Driver Verifier/HLK or physical hardware validation, no installable signed INF/CAT package, and no Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.
++Not yet done: runtime proof of the Storport virtual storage driver on a Windows kernel; an OS-visible pooled block device; a physical-member backend connecting the host-tested block RAID core to the driver; Driver Verifier/HLK or physical hardware validation (Static Driver Verifier is retired from the pinned WDK; CodeQL is the static-analysis path); a signed, installable, Microsoft-attested INF/CAT package; and Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.
+diff --git a/docs/ATTESTATION_AND_VALIDATION.md b/docs/ATTESTATION_AND_VALIDATION.md
+new file mode 100644
+index 0000000..b521cb4
+--- /dev/null
++++ b/docs/ATTESTATION_AND_VALIDATION.md
+@@ -0,0 +1,45 @@
++# Signing, attestation and validation runbook
++
++Nothing in this repository grants or simulates Microsoft approval, a hardware pass or a signature.
++This runbook is what the people holding the certificate, the Partner Center account and the test
++hardware execute. Scripts only gather evidence or refuse to proceed.
++
++## Package flavors
++
++| | Lab | Production |
++|---|---|---|
++| Build | `Build-Wdk.ps1` (default) | `Build-Wdk.ps1 -PackageFlavor Production` |
++| Files | `JPUSD.Storport.Lab.{sys,inf,cat}` | `JPUSD.Storport.{sys,inf,cat}` |
++| Hardware ID | `Root\JPUSDStorportLab` | `Root\JPUSDVirtualAdapter` |
++| Lab data plane | opt-in at build time | forced off by the project |
++
++A production package is inert (v2 ATTACH refused) until a validated production data plane replaces
++the lab gate. Shipping it earlier would install an adapter that never exposes a disk.
++
++## Steps and owners
++
++1. **Build** (CI `windows-wdk.yml`): produces the unsigned production artifact
++   `jpusd-wdk-production-unsigned-<sha>` after ApiValidator, DPVerifier and InfVerif.
++2. **Static analysis**: CodeQL (`codeql-driver.yml`). Static Driver Verifier is retired from the pinned
++   WDK; triage every alert before approval.
++3. **Dynamic validation on a sacrificial VM or machine** (`windows/validation/`):
++   `Enable-DriverVerifier.ps1 -ConfirmSacrificialMachine` → reboot → `Invoke-LabSmokeTest.ps1` →
++   `Collect-ValidationEvidence.ps1`. Select Storport-specific verifier options in Driver Verifier
++   Manager per Microsoft documentation. Triage every crash dump.
++4. **HLK**: HLK controller + client(s), the storage-adapter and disk-device playlists for the target
++   Windows builds; power-state, surprise-removal, flush/FUA, queue-depth and stress tests; archive the
++   `.hlkx` result package. Physical-hardware matrix per `DRIVER_VERIFIER_HLK_POWERLOSS_PLAN.md`.
++5. **Attestation CAB**: `Build-AttestationPackage.ps1 -PackageDirectory <dir> -EvCertThumbprint ...`
++   (EV code-signing certificate, usually on a token). Submit in Partner Center
++   (Hardware → Drivers → New submission). For WHQL/HLK-signed distribution submit the `.hlkx` instead.
++6. **Returned package**: place Microsoft's `JPUSD.Storport.{sys,inf,cat}` in
++   `windows/JPUSD.Storport/attested/`. Do not re-sign them.
++7. **Approval record**: the independent release authority creates
++   `docs/release-evidence/PRODUCTION_APPROVED.md` including `APPROVED=YES` and
++   `DRIVER_SYS_SHA256=`, `DRIVER_INF_SHA256=`, `DRIVER_CAT_SHA256=` lines (see that folder's README).
++8. **Release**: `release.yml` verifies publisher secrets, the evidence marker, the attested package
++   (Microsoft signer and hashes equal to the evidence) and signs only the user-mode executables.
++
++## Honest status
++
++Steps 3–8 have not been performed. Steps 1–2 depend on CI results for the current head.
+diff --git a/docs/BLOCK_RAID.md b/docs/BLOCK_RAID.md
+new file mode 100644
+index 0000000..9e1161f
+--- /dev/null
++++ b/docs/BLOCK_RAID.md
+@@ -0,0 +1,52 @@
++# Block RAID core (`windows/JPUSD.BlockRaid`)
++
++Portable C11 implementation of RAID-1 (n-way mirror) and RAID-5 (left-symmetric rotating parity) over
++abstract member devices. No allocation, no OS calls: the caller provides member read/write/flush
++callbacks, a durable write-intent store and one scratch buffer
++(`jpr_scratch_bytes(chunk_sectors, sector_size)`). The same source builds in user mode (service) and,
++with the caller supplying callbacks, in kernel mode.
++
++## Guarantees (host-verified)
++
++- **Layout.** Each member reserves `JPR_META_SECTORS` (8) for two CRC-protected superblock copies
++  (sectors 0 and 1); data starts after. RAID-5 capacity is `rows * chunk * (members-1)`.
++- **Single-failure tolerance.** One lost member (RAID-5) or all but one (RAID-1) never changes data read
++  back. A member that returns `JPR_E_IO` mid-operation is failed and the operation is retried degraded.
++- **Write hole closed for a healthy array.** A row is marked in the durable intent store before its
++  first write; intents are cleared only after every member flush succeeds (`jpr_flush`). After a crash,
++  `jpr_recover` resynchronises exactly the dirty rows, and a scrub then finds zero mismatches. RAID-5
++  writes parity before data so a single device failure during a write is still reconstructible.
++- **Generation fencing.** Every membership change bumps a generation persisted to surviving members.
++  `jpr_assemble` refuses a stale member that comes back (it is treated as failed and must be rebuilt),
++  refuses foreign-UUID or parameter-mismatched members, and survives loss of one superblock copy.
++- **Rebuild.** `jpr_replace_member` + `jpr_rebuild` reconstruct a member row by row while the array
++  serves I/O; a member that fails during rebuild returns the array to degraded, not corrupt.
++- **Scrub.** `jpr_scrub` detects and optionally repairs silent parity/mirror divergence and refuses to run
++  on a degraded array.
++
++## Known limits (do not market around these)
++
++- **Degraded write hole.** If power fails during a write while the array is already degraded, the stripe's
++  lost member cannot be recomputed. `jpr_recover` reports such rows in `*unrecoverable`; they are not
++  silently "repaired". This is inherent to RAID-5 without a data journal.
++- **Not a backup.** RAID-5 tolerates one member failure only.
++- **Single-threaded per array.** The caller serialises all calls on one array object.
++- **Rebuild is not resumable.** An interrupted rebuild restarts from row 0 (the member keeps no valid
++  superblock until it completes, so it can never be mistaken for a good member).
++- **Unwritten blocks are undefined** after `jpr_format`; only redundancy is established.
++- **No hardware semantics proven.** The callbacks decide whether a flush reaches stable media. Behaviour
++  under real power loss, FUA/flush handling and heterogeneous devices is unvalidated (see
++  `docs/validation/DRIVER_VERIFIER_HLK_POWERLOSS_PLAN.md`).
++- **Not yet connected** to the Storport service worker. `StorportBlockWorker` still uses
++  `DurableFileBlockStore`. The integration seam is a `jpr_member_io` adapter per member (physical member
++  transport from `docs/PHYSICAL_EXTENT_MAP_BINDING.md`) behind the existing READ/WRITE/FLUSH calls.
++
++## Tests
++
++`tests/blockraid_tests.c` (run by `tests/run_native_tests.sh` under ASan/UBSan, and compiled with MSVC
++in `windows-wdk.yml`): reference-model comparison for RAID-1 x2/x3 and RAID-5 x3/x4/x5; every single
++member failure with replacement and rebuild; injected read/write failures mid-stream; double-failure
++refusal; power cut after every member write (cut write lost and landed) with recovery and scrub; stale
++member fencing; superblock damage; silent-corruption scrub/repair; failed rebuild. The crash test also
++asserts that the write hole is observable without recovery, so it cannot pass vacuously. Mutation checks
++(skipping recovery, wrong parity math, disabled fencing) each make the suite fail.
+diff --git a/docs/IMPLEMENTATION_STATUS.md b/docs/IMPLEMENTATION_STATUS.md
+index 9897728..d97a485 100644
+--- a/docs/IMPLEMENTATION_STATUS.md
++++ b/docs/IMPLEMENTATION_STATUS.md
+@@ -88,3 +88,10 @@ No production storage release until every gate in docs/PRODUCTION_RELEASE_GATES.
+ - Fixed: reopening a mirror or parity array with disks not yet attached could retire a journalled write and mark the whole array permanently failed. The journal is now kept and I/O fails until the disks return.
+ - Arrays, virtual disks and the extent allocator take cross-process locks. Hard links to one file are rejected as separate members.
+ - Added `jp-usd-array` (see `ARRAY_OPERATIONS.md`). Userspace, file-backed; host tests only.
++
++
++## Block RAID core, production package flavor and attestation tooling (2026-12-12)
++- Added `windows/JPUSD.BlockRaid` (RAID-1/RAID-5, write-intent journal, generation-fenced superblocks, degraded I/O, rebuild, scrub) and `tests/blockraid_tests.c` (559,276 checks under ASan/UBSan; three deliberate mutations each fail the suite). See `docs/BLOCK_RAID.md` for guarantees and limits. It is not yet connected to `StorportBlockWorker` or any physical-member transport.
++- Added a Production package flavor for the Storport miniport: `JPUSD.Storport.inf` (hardware ID `Root\JPUSDVirtualAdapter`, distinct from the lab ID), `Build-Wdk.ps1 -PackageFlavor Production`, project-level forcing of the lab data plane off, and an `Test-WdkEnvironment.ps1` contract check. The production package is inert until a validated data plane exists.
++- Added `Build-AttestationPackage.ps1`, `Verify-AttestedDriverPackage.ps1` and `windows/validation/` (`Enable-DriverVerifier.ps1`, `Invoke-LabSmokeTest.ps1`, `Collect-ValidationEvidence.ps1`). `release.yml` previously signed and shipped `JPUSD.Foundation.sys` (the WDM foundation, which is not a storage driver); it now requires the Microsoft-attested Storport package and never re-signs it.
++- Not performed and not claimed: Windows kernel load/enumeration/I-O, Driver Verifier, HLK, physical hardware or power-loss validation, EV/publisher signing, Microsoft attestation or WHQL approval. These need a Windows test lab, a signing identity and a Partner Center account. The new PowerShell scripts and workflow steps were written without a Windows host and have not been executed.
+diff --git a/docs/PRODUCTION_RELEASE_GATES.md b/docs/PRODUCTION_RELEASE_GATES.md
+index 410d0c5..5b9491b 100644
+--- a/docs/PRODUCTION_RELEASE_GATES.md
++++ b/docs/PRODUCTION_RELEASE_GATES.md
+@@ -12,15 +12,19 @@ A production release is blocked until every gate has objective, independently re
+ - [ ] OS-visible virtual disk implements real READ/WRITE/flush, durable request queueing, cancellation, timeout, PnP/power, surprise removal, capacity/alignment, error propagation and teardown.
+ - [x] Userspace file-backed extent reference engine persists virtual-LBA mappings and tests cross-member READ/WRITE/FLUSH and 4K alignment; this is not physical-disk or Storport integration.
+ - [x] Lab-only INF/CAT generated; WDK DPVerifier, Inf2Cat signability, and InfVerif `/w` and `/h` pass in run 48932272784. The package SYS, INF and CAT are included in the unsigned lab artifact.
++- [x] Production-flavor package definition added (`JPUSD.Storport.inf`, `-PackageFlavor Production`, distinct hardware ID, lab data plane forced off); CI compile/ApiValidator/InfVerif run is required on the current head before this is relied on.
+ - [ ] Production INF/CAT package reviewed, signed and tested on the supported OS matrix.
+ - [x] CodeQL security-extended C/C++ analysis plus Microsoft Windows-driver must-fix suite completed; SARIF uploaded in run 48932677626.
+ - [ ] Review and triage every CodeQL alert in the uploaded SARIF before production approval.
+ - [ ] Static Driver Verifier: unavailable in the pinned WDK 10.0.28000 package because Microsoft retired SDV for WDK builds newer than 26017; use CodeQL as the current static-analysis path.
+ - [ ] Driver Verifier with Storport Verification on isolated sacrificial systems; kernel crash dumps triaged.
+ - [ ] HLK storage, PnP, power, surprise-removal, flush/FUA, queue, alignment and stress suites pass.
++- [x] Fail-closed release tooling: `Build-AttestationPackage.ps1`, `Verify-AttestedDriverPackage.ps1` and `release.yml` now gate on the attested Storport package (Microsoft signer + evidence hashes) instead of the WDM foundation driver. Unexecuted on Windows by the authors.
+ - [ ] Publisher signing, timestamp verification, revocation validation and Microsoft attestation/WHQL evidence attached.
+ 
+ ## Data protection
++- [x] Portable C RAID-1/RAID-5 block core (`windows/JPUSD.BlockRaid`) with write-intent journal, generation-fenced superblocks, degraded I/O, rebuild and scrub is host-tested under ASan/UBSan with fault injection and crash-at-every-write recovery (see `docs/BLOCK_RAID.md`). Not connected to the Storport data plane and not hardware-validated.
++- [ ] Wire `JPUSD.BlockRaid` to a physical-member transport and the Storport service worker; prove end to end in a Windows VM.
+ - [ ] Block RAID layouts/parity independently validated; WAL ordering, barriers, flush/FUA and torn writes tested on target hardware.
+ - [ ] Degraded mode, rebuild throttling, scrub, latent-sector errors and interrupted rebuild tested.
+ - [ ] RAID-5 tolerates one member failure only; it is not a backup.
+diff --git a/docs/release-evidence/README.md b/docs/release-evidence/README.md
+index 104c6e9..75b041a 100644
+--- a/docs/release-evidence/README.md
++++ b/docs/release-evidence/README.md
+@@ -3,3 +3,17 @@
+ The release workflow requires this file to be created by the independent release authority only after every gate in PRODUCTION_RELEASE_GATES.md has passed. It must contain the exact line APPROVED=YES. Do not add that marker merely to make CI pass.
+ 
+ The approval record must identify the tested driver/package hashes, SDK/WDK versions, Windows build numbers, Static Driver Verifier and Driver Verifier results, HLK results, hardware matrix, power-loss/recovery evidence, data-integrity results, signer certificate thumbprint, timestamp verification, rollback/uninstall results and reviewer sign-off. The release pipeline separately requires an INF/CAT package and protected GitHub Actions signing secrets.
++
++## Required hash lines
++
++`windows/Verify-AttestedDriverPackage.ps1` (run by `release.yml`) requires these exact keys, each set to
++the SHA-256 of the Microsoft-returned file in `windows/JPUSD.Storport/attested/`:
++
++```
++DRIVER_SYS_SHA256=<64 hex>
++DRIVER_INF_SHA256=<64 hex>
++DRIVER_CAT_SHA256=<64 hex>
++```
++
++The SYS and CAT must also carry a valid Authenticode signature from a Microsoft identity. The release
++workflow never re-signs them.
+diff --git a/driver/RELEASE_BLOCKERS.md b/driver/RELEASE_BLOCKERS.md
+index dee6242..b4c7078 100644
+--- a/driver/RELEASE_BLOCKERS.md
++++ b/driver/RELEASE_BLOCKERS.md
+@@ -1,11 +1,20 @@
+ # Driver release blockers
+ 
+-Current source tree has no .sys driver, INF, CAT, Storport miniport, KMDF virtual disk, or compiled Windows kernel artifact. Do not generate fake binaries or claim a driver build from Linux/hosted CI.
++Source for a Storport virtual miniport exists in `windows/JPUSD.Storport` (architecture 1 below was
++selected). It has been compiled and statically checked in CI; it has never been loaded on a Windows
++kernel by this project, and its data plane is compiled out of the production flavor.
+ 
+-The implementation must choose and document one supported architecture:
+-1. Storport virtual miniport for a SCSI virtual target with a fully implemented SRB request path, queueing, cancellation, PnP/power, flush/FUA and error mapping; or
+-2. A Microsoft-supported virtual disk framework if its semantics meet the product's requirements.
++Architecture: a Storport virtual miniport exposing a SCSI virtual target with a fully implemented SRB
++request path, queueing, cancellation, PnP/power, flush/FUA and error mapping. A KMDF control device
++alone is not an OS-visible disk, and a file-system minifilter or WinFsp filesystem is not a block device.
++Privileged administration stays in a signed user-mode service behind a narrow IOCTL contract; the kernel
++validates every buffer and never trusts UI-provided paths or lengths.
+ 
+-A KMDF control device alone is not an OS-visible disk. A file-system minifilter or WinFsp filesystem is not a block device. Keep privileged administration in a signed user-mode service and narrow IOCTL contract; the kernel must validate every buffer and never trust UI-provided paths or lengths.
++Remaining blockers (all require external parties or hardware): runtime load/enumeration/I-O validation,
++Driver Verifier and HLK passes, physical-hardware and power-loss evidence, a physical-member backend wired
++to `windows/JPUSD.BlockRaid`, publisher/EV signing identity, and Microsoft attestation or WHQL approval.
++See `docs/ATTESTATION_AND_VALIDATION.md` and `docs/PRODUCTION_RELEASE_GATES.md`.
+ 
+-No unrestricted disk or generic firmware-flash ioctl is permitted. Elevated administrator workflows still enforce stable hardware identity, protected-volume exclusions, verified backup, explicit operation plans and tamper-evident audit.
++No unrestricted disk or generic firmware-flash ioctl is permitted. Elevated administrator workflows still
++enforce stable hardware identity, protected-volume exclusions, verified backup, explicit operation plans
++and tamper-evident audit.
+diff --git a/tests/blockraid_tests.c b/tests/blockraid_tests.c
+new file mode 100644
+index 0000000..6b3b40c
+--- /dev/null
++++ b/tests/blockraid_tests.c
+@@ -0,0 +1,458 @@
++/* Host tests for the block RAID core: model comparison, degraded operation,
++ * mid-operation member failure, crash/write-hole recovery, generation fencing,
++ * superblock damage and rebuild. Built with ASan/UBSan by run_native_tests.sh. */
++#include "JPUSD.BlockRaid.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define SS 512u
++#define CHUNK 8u
++#define ROWS 24u
++#define MSECT (JPR_META_SECTORS + ROWS * CHUNK)
++
++static int g_checks;
++#define CHECK(c) do { g_checks++; if (!(c)) { \
++    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1);} } while (0)
++
++typedef struct {
++    uint8_t *mem;
++    int dead;                 /* every op returns JPR_E_IO */
++    long fail_write_after;    /* writes until the injected failure; <0 = never */
++    long fail_read_after;
++} dev_t_;
++
++typedef struct {
++    dev_t_ dev[JPR_MAX_MEMBERS];
++    uint8_t dirty[ROWS];
++    long cut_after;           /* total member writes before power cut; <0 = never */
++    int cut_applies;          /* cut write reaches the media before the abort */
++    int cut_fired;
++} world;
++
++typedef struct { world *w; uint32_t i; } mctx;
++static mctx g_ctx[JPR_MAX_MEMBERS];
++
++static int d_read(void *c, uint64_t lba, uint32_t n, void *buf)
++{
++    mctx *x = c; dev_t_ *d = &x->w->dev[x->i];
++    if (x->w->cut_fired) return JPR_E_ABORT;
++    if (d->dead) return JPR_E_IO;
++    if (d->fail_read_after == 0) return JPR_E_IO;
++    if (d->fail_read_after > 0) d->fail_read_after--;
++    CHECK(lba + n <= MSECT);
++    memcpy(buf, d->mem + lba * SS, (size_t)n * SS);
++    return JPR_OK;
++}
++
++static int d_write(void *c, uint64_t lba, uint32_t n, const void *buf)
++{
++    mctx *x = c; dev_t_ *d = &x->w->dev[x->i];
++    world *w = x->w;
++    if (w->cut_fired) return JPR_E_ABORT;
++    if (d->dead) return JPR_E_IO;
++    if (d->fail_write_after == 0) return JPR_E_IO;
++    if (d->fail_write_after > 0) d->fail_write_after--;
++    CHECK(lba + n <= MSECT);
++    if (w->cut_after == 0) {
++        w->cut_fired = 1;
++        if (w->cut_applies) memcpy(d->mem + lba * SS, buf, (size_t)n * SS);
++        return JPR_E_ABORT;
++    }
++    if (w->cut_after > 0) w->cut_after--;
++    memcpy(d->mem + lba * SS, buf, (size_t)n * SS);
++    return JPR_OK;
++}
++
++static int d_flush(void *c)
++{
++    mctx *x = c;
++    if (x->w->cut_fired) return JPR_E_ABORT;
++    return x->w->dev[x->i].dead ? JPR_E_IO : JPR_OK;
++}
++
++static int i_mark(void *c, uint64_t row) { world *w = c; if (w->cut_fired) return JPR_E_ABORT; CHECK(row < ROWS); w->dirty[row] = 1; return JPR_OK; }
++static int i_clear(void *c, uint64_t row) { world *w = c; if (w->cut_fired) return JPR_E_ABORT; CHECK(row < ROWS); w->dirty[row] = 0; return JPR_OK; }
++static int i_next(void *c, uint64_t from, uint64_t *row)
++{
++    world *w = c;
++    for (uint64_t r = from; r < ROWS; r++) if (w->dirty[r]) { *row = r; return 1; }
++    return 0;
++}
++
++static const uint8_t UUID[16] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
++
++static void world_init(world *w, uint32_t n)
++{
++    memset(w, 0, sizeof(*w));
++    w->cut_after = -1;
++    for (uint32_t i = 0; i < n; i++) {
++        w->dev[i].mem = calloc(MSECT, SS);
++        CHECK(w->dev[i].mem);
++        w->dev[i].fail_write_after = -1;
++        w->dev[i].fail_read_after = -1;
++        g_ctx[i].w = w; g_ctx[i].i = i;
++    }
++}
++static void world_free(world *w, uint32_t n) { for (uint32_t i = 0; i < n; i++) free(w->dev[i].mem); }
++
++static uint8_t g_scratch[3 * CHUNK * SS];
++
++static void make_cfg(jpr_config *c, world *w, int level, uint32_t n)
++{
++    memset(c, 0, sizeof(*c));
++    c->level = level; c->members = n; c->sector_size = SS; c->chunk_sectors = CHUNK;
++    c->member_sectors = MSECT; memcpy(c->uuid, UUID, 16);
++    for (uint32_t i = 0; i < n; i++) {
++        c->io[i].read = d_read; c->io[i].write = d_write; c->io[i].flush = d_flush; c->io[i].ctx = &g_ctx[i];
++    }
++    c->intent.mark = i_mark; c->intent.clear = i_clear; c->intent.next_dirty = i_next; c->intent.ctx = w;
++}
++
++static void open_fmt(jpr_array *a, world *w, int level, uint32_t n)
++{
++    jpr_config c; make_cfg(&c, w, level, n);
++    CHECK(jpr_open(a, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_format(a) == JPR_OK);
++}
++
++/* ---- reference model ------------------------------------------------- */
++static uint8_t *g_model;
++static uint64_t g_cap;
++static uint64_t g_rng = 88172645463325252ull;
++static uint32_t rnd(void) { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17; return (uint32_t)(g_rng >> 11); }
++
++static void model_reset(const jpr_array *a)
++{
++    free(g_model);
++    g_cap = jpr_capacity_sectors(a);
++    g_model = calloc(g_cap, SS);
++    CHECK(g_model);
++}
++
++static void rand_io(jpr_array *a, int writes_only)
++{
++    uint32_t n = 1 + rnd() % (CHUNK * 3);
++    uint64_t lba = rnd() % g_cap;
++    if (n > g_cap - lba) n = (uint32_t)(g_cap - lba);
++    uint8_t *buf = malloc((size_t)n * SS);
++    if (writes_only || rnd() % 2) {
++        for (size_t i = 0; i < (size_t)n * SS; i++) buf[i] = (uint8_t)rnd();
++        CHECK(jpr_write(a, lba, n, buf) == JPR_OK);
++        memcpy(g_model + lba * SS, buf, (size_t)n * SS);
++    } else {
++        CHECK(jpr_read(a, lba, n, buf) == JPR_OK);
++        CHECK(memcmp(buf, g_model + lba * SS, (size_t)n * SS) == 0);
++    }
++    free(buf);
++}
++
++static void verify_all(jpr_array *a)
++{
++    uint8_t *buf = malloc((size_t)g_cap * SS);
++    CHECK(jpr_read(a, 0, (uint32_t)g_cap, buf) == JPR_OK);
++    CHECK(memcmp(buf, g_model, (size_t)g_cap * SS) == 0);
++    free(buf);
++}
++
++static void scrub_clean(jpr_array *a)
++{
++    uint64_t bad = 99;
++    CHECK(jpr_scrub(a, 0, &bad) == JPR_OK);
++    CHECK(bad == 0);
++}
++
++/* ---- tests ----------------------------------------------------------- */
++
++static void test_geometry_and_validation(void)
++{
++    world w; world_init(&w, 5);
++    jpr_config c; jpr_array a;
++    make_cfg(&c, &w, JPR_RAID5, 4);
++    CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_capacity_sectors(&a) == (uint64_t)ROWS * CHUNK * 3);
++    make_cfg(&c, &w, JPR_RAID1, 3);
++    CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_capacity_sectors(&a) == (uint64_t)ROWS * CHUNK);
++    make_cfg(&c, &w, JPR_RAID5, 2); CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID1, 1); CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, 6, 4);        CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID5, 4); c.sector_size = 1024; CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID5, 4); c.chunk_sectors = 0;  CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID5, 4); c.member_sectors = JPR_META_SECTORS; CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID5, 4); CHECK(jpr_open(&a, &c, g_scratch, 10) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID5, 4); c.io[2].write = NULL; CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    make_cfg(&c, &w, JPR_RAID5, 4); c.intent.mark = NULL; CHECK(jpr_open(&a, &c, g_scratch, sizeof(g_scratch)) == JPR_E_PARAM);
++    open_fmt(&a, &w, JPR_RAID5, 4);
++    uint8_t buf[SS];
++    CHECK(jpr_read(&a, jpr_capacity_sectors(&a), 1, buf) == JPR_E_RANGE);
++    CHECK(jpr_read(&a, jpr_capacity_sectors(&a) - 1, 2, buf) == JPR_E_RANGE);
++    CHECK(jpr_write(&a, 0, 0, buf) == JPR_E_RANGE);
++    world_free(&w, 5);
++}
++
++static void test_model(int level, uint32_t n)
++{
++    world w; world_init(&w, n);
++    jpr_array a; open_fmt(&a, &w, level, n);
++    model_reset(&a);
++    /* format leaves data undefined; establish known contents first */
++    uint8_t *z = calloc(g_cap, SS);
++    CHECK(jpr_write(&a, 0, (uint32_t)g_cap, z) == JPR_OK);
++    free(z);
++    for (int i = 0; i < 1500; i++) {
++        rand_io(&a, 0);
++        if (i % 97 == 0) CHECK(jpr_flush(&a) == JPR_OK);
++    }
++    verify_all(&a);
++    CHECK(jpr_flush(&a) == JPR_OK);
++    scrub_clean(&a);
++    for (uint32_t r = 0; r < ROWS; r++) CHECK(w.dirty[r] == 0);
++    world_free(&w, n);
++}
++
++static void test_degraded_and_rebuild(int level, uint32_t n)
++{
++    for (uint32_t victim = 0; victim < n; victim++) {
++        world w; world_init(&w, n);
++        jpr_array a; open_fmt(&a, &w, level, n);
++        model_reset(&a);
++        uint8_t *z = calloc(g_cap, SS);
++        CHECK(jpr_write(&a, 0, (uint32_t)g_cap, z) == JPR_OK);
++        free(z);
++        for (int i = 0; i < 200; i++) rand_io(&a, 0);
++        CHECK(jpr_flush(&a) == JPR_OK);
++
++        w.dev[victim].dead = 1;
++        for (int i = 0; i < 400; i++) rand_io(&a, 0);   /* discovers the failure mid-stream */
++        CHECK(jpr_member_state(&a, victim) == JPR_MEMBER_FAILED);
++        CHECK(jpr_online_members(&a) == n - 1u);
++        verify_all(&a);
++        CHECK(jpr_flush(&a) == JPR_OK);
++
++        /* replacement device with garbage contents */
++        memset(w.dev[victim].mem, 0xA5, (size_t)MSECT * SS);
++        w.dev[victim].dead = 0;
++        jpr_member_io io = a.cfg.io[victim];
++        CHECK(jpr_replace_member(&a, victim, &io) == JPR_OK);
++        CHECK(jpr_rebuild(&a, victim) == JPR_OK);
++        CHECK(jpr_online_members(&a) == n);
++        verify_all(&a);
++        scrub_clean(&a);
++
++        /* the rebuilt member must now be sufficient on its own: lose another one */
++        uint32_t other = (victim + 1u) % n;
++        w.dev[other].dead = 1;
++        verify_all(&a);
++        world_free(&w, n);
++    }
++}
++
++static void test_failure_during_operation(int level, uint32_t n)
++{
++    for (long k = 0; k < 40; k++) {
++        world w; world_init(&w, n);
++        jpr_array a; open_fmt(&a, &w, level, n);
++        model_reset(&a);
++        uint8_t *z = calloc(g_cap, SS);
++        CHECK(jpr_write(&a, 0, (uint32_t)g_cap, z) == JPR_OK);
++        free(z);
++        uint32_t v = (uint32_t)(rnd() % n);
++        if (k & 1) w.dev[v].fail_write_after = k; else w.dev[v].fail_read_after = k;
++        for (int i = 0; i < 150; i++) rand_io(&a, 0);
++        verify_all(&a);
++        CHECK(jpr_flush(&a) == JPR_OK);
++        world_free(&w, n);
++    }
++}
++
++static void test_array_failure(void)
++{
++    world w; world_init(&w, 4);
++    jpr_array a; open_fmt(&a, &w, JPR_RAID5, 4);
++    uint8_t buf[SS] = {0};
++    CHECK(jpr_write(&a, 0, 1, buf) == JPR_OK);
++    w.dev[0].dead = 1; w.dev[1].dead = 1;
++    uint8_t *big = calloc(CHUNK * 3, SS);
++    CHECK(jpr_write(&a, 0, CHUNK * 3, big) != JPR_OK);
++    free(big);
++    CHECK(jpr_read(&a, 0, 1, buf) == JPR_E_FAILED);
++    CHECK(jpr_write(&a, 0, 1, buf) == JPR_E_FAILED);
++    world_free(&w, 4);
++
++    world_init(&w, 2);
++    open_fmt(&a, &w, JPR_RAID1, 2);
++    w.dev[0].dead = 1; w.dev[1].dead = 1;
++    CHECK(jpr_write(&a, 0, 1, buf) != JPR_OK);
++    CHECK(jpr_read(&a, 0, 1, buf) == JPR_E_FAILED);
++    world_free(&w, 2);
++}
++
++/* Power cut after every possible member write, both "cut write lost" and
++ * "cut write landed". After reassembly and recovery the array must be
++ * internally consistent and every chunk must hold old or new data. */
++static void test_crash_recovery(int level, uint32_t n)
++{
++    long inconsistent_without_recovery = 0;
++    for (int applies = 0; applies < 2; applies++)
++    for (long cut = 0; cut < 16; cut++) {
++        world w; world_init(&w, n);
++        jpr_array a; open_fmt(&a, &w, level, n);
++        model_reset(&a);
++        uint8_t *old = calloc(g_cap, SS), *neu = calloc(CHUNK * 2, SS);
++        for (size_t i = 0; i < (size_t)g_cap * SS; i++) old[i] = (uint8_t)(rnd() | 1u);
++        CHECK(jpr_write(&a, 0, (uint32_t)g_cap, old) == JPR_OK);
++        CHECK(jpr_flush(&a) == JPR_OK);
++        for (size_t i = 0; i < (size_t)CHUNK * 2 * SS; i++) neu[i] = (uint8_t)(rnd() | 2u);
++
++        w.cut_after = cut; w.cut_applies = applies;
++        int rc = jpr_write(&a, CHUNK - 3, CHUNK + 5, neu);   /* spans two chunks */
++        if (!w.cut_fired) { CHECK(rc == JPR_OK); world_free(&w, n); free(old); free(neu); continue; }
++        CHECK(rc == JPR_E_ABORT);
++
++        /* "reboot": new array object over the same media and intent store */
++        w.cut_fired = 0; w.cut_after = -1;
++        jpr_array b; jpr_config c; make_cfg(&c, &w, level, n);
++        CHECK(jpr_open(&b, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++        CHECK(jpr_assemble(&b) == JPR_OK);
++        uint64_t pre = 0;
++        if (jpr_scrub(&b, 0, &pre) == JPR_OK && pre) inconsistent_without_recovery++;
++        uint64_t lost = 1;
++        CHECK(jpr_recover(&b, &lost) == JPR_OK);
++        CHECK(lost == 0);
++        scrub_clean(&b);
++        for (uint32_t r = 0; r < ROWS; r++) CHECK(w.dirty[r] == 0);
++
++        /* each affected sector is entirely old or entirely new */
++        uint8_t got[SS];
++        for (uint32_t s = 0; s < CHUNK + 5; s++) {
++            uint64_t lba = CHUNK - 3 + s;
++            CHECK(jpr_read(&b, lba, 1, got) == JPR_OK);
++            int is_old = memcmp(got, old + lba * SS, SS) == 0;
++            int is_new = memcmp(got, neu + (size_t)s * SS, SS) == 0;
++            CHECK(is_old || is_new);
++        }
++        /* untouched sectors unchanged */
++        for (uint64_t lba = 0; lba < g_cap; lba++) {
++            if (lba >= CHUNK - 3 && lba < CHUNK - 3 + CHUNK + 5) continue;
++            CHECK(jpr_read(&b, lba, 1, got) == JPR_OK);
++            CHECK(memcmp(got, old + lba * SS, SS) == 0);
++        }
++        world_free(&w, n); free(old); free(neu);
++    }
++    /* the test must be able to see the write hole it claims to close */
++    CHECK(level == JPR_RAID1 || inconsistent_without_recovery > 0);
++}
++
++static void test_generation_fencing(int level, uint32_t n)
++{
++    world w; world_init(&w, n);
++    jpr_array a; open_fmt(&a, &w, level, n);
++    model_reset(&a);
++    uint8_t *z = calloc(g_cap, SS);
++    CHECK(jpr_write(&a, 0, (uint32_t)g_cap, z) == JPR_OK);
++    free(z);
++    CHECK(jpr_flush(&a) == JPR_OK);
++
++    w.dev[1].dead = 1;                               /* member 1 drops out */
++    for (int i = 0; i < 60; i++) rand_io(&a, 1);
++    CHECK(jpr_flush(&a) == JPR_OK);
++    CHECK(jpr_member_state(&a, 1) == JPR_MEMBER_FAILED);
++
++    w.dev[1].dead = 0;                               /* it comes back, stale */
++    jpr_array b; jpr_config c; make_cfg(&c, &w, level, n);
++    CHECK(jpr_open(&b, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_assemble(&b) == JPR_OK);
++    CHECK(jpr_member_state(&b, 1) == JPR_MEMBER_FAILED);   /* fenced, not trusted */
++    verify_all(&b);
++    world_free(&w, n);
++}
++
++static void test_superblock_damage(void)
++{
++    world w; world_init(&w, 3);
++    jpr_array a; open_fmt(&a, &w, JPR_RAID5, 3);
++    jpr_config c; jpr_array b;
++    memset(w.dev[0].mem, 0xFF, SS);                      /* copy 0 of member 0 */
++    make_cfg(&c, &w, JPR_RAID5, 3);
++    CHECK(jpr_open(&b, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_assemble(&b) == JPR_OK);
++    CHECK(jpr_online_members(&b) == 3);                  /* copy 1 survives */
++    memset(w.dev[0].mem, 0xFF, 2 * SS);                  /* both copies */
++    CHECK(jpr_open(&b, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_assemble(&b) == JPR_OK);
++    CHECK(jpr_online_members(&b) == 2);
++    CHECK(jpr_member_state(&b, 0) == JPR_MEMBER_FAILED);
++    memset(w.dev[1].mem, 0xFF, 2 * SS);                  /* second member lost */
++    CHECK(jpr_open(&b, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_assemble(&b) == JPR_E_FAILED);
++    /* foreign array UUID is rejected */
++    open_fmt(&a, &w, JPR_RAID5, 3);
++    c.uuid[0] ^= 0xFF;
++    CHECK(jpr_open(&b, &c, g_scratch, sizeof(g_scratch)) == JPR_OK);
++    CHECK(jpr_assemble(&b) == JPR_E_FAILED);
++    world_free(&w, 3);
++}
++
++static void test_scrub_repair(void)
++{
++    world w; world_init(&w, 4);
++    jpr_array a; open_fmt(&a, &w, JPR_RAID5, 4);
++    model_reset(&a);
++    uint8_t *z = calloc(g_cap, SS);
++    CHECK(jpr_write(&a, 0, (uint32_t)g_cap, z) == JPR_OK);
++    free(z);
++    CHECK(jpr_flush(&a) == JPR_OK);
++    w.dev[2].mem[(JPR_META_SECTORS + 3 * CHUNK) * SS + 7] ^= 0x40; /* silent corruption */
++    uint64_t bad = 0;
++    CHECK(jpr_scrub(&a, 0, &bad) == JPR_OK);
++    CHECK(bad == 1);
++    CHECK(jpr_scrub(&a, 1, &bad) == JPR_OK);
++    CHECK(bad == 1);
++    scrub_clean(&a);
++    w.dev[0].dead = 1;
++    uint8_t buf[SS];
++    CHECK(jpr_read(&a, 0, 1, buf) == JPR_OK);
++    CHECK(jpr_scrub(&a, 0, &bad) == JPR_E_STATE);        /* refuses while degraded */
++    world_free(&w, 4);
++}
++
++static void test_rebuild_failure(void)
++{
++    world w; world_init(&w, 3);
++    jpr_array a; open_fmt(&a, &w, JPR_RAID5, 3);
++    w.dev[0].dead = 1;
++    uint8_t buf[SS] = {0};
++    CHECK(jpr_write(&a, 0, 1, buf) == JPR_OK);
++    CHECK(jpr_member_state(&a, 0) == JPR_MEMBER_FAILED);
++    CHECK(jpr_rebuild(&a, 1) == JPR_E_STATE);            /* not a failed member */
++    w.dev[0].dead = 0; w.dev[0].fail_write_after = 5;    /* replacement dies mid-rebuild */
++    jpr_member_io io = a.cfg.io[0];
++    CHECK(jpr_replace_member(&a, 0, &io) == JPR_OK);
++    CHECK(jpr_rebuild(&a, 0) == JPR_E_IO);
++    CHECK(jpr_member_state(&a, 0) == JPR_MEMBER_FAILED);
++    CHECK(jpr_read(&a, 0, 1, buf) == JPR_OK);            /* still served degraded */
++    world_free(&w, 3);
++}
++
++int main(void)
++{
++    test_geometry_and_validation();
++    int levels[] = { JPR_RAID1, JPR_RAID1, JPR_RAID5, JPR_RAID5, JPR_RAID5 };
++    uint32_t sizes[] = { 2, 3, 3, 4, 5 };
++    for (int i = 0; i < 5; i++) {
++        test_model(levels[i], sizes[i]);
++        test_degraded_and_rebuild(levels[i], sizes[i]);
++        test_failure_during_operation(levels[i], sizes[i]);
++        test_crash_recovery(levels[i], sizes[i]);
++        test_generation_fencing(levels[i], sizes[i]);
++    }
++    test_array_failure();
++    test_superblock_damage();
++    test_scrub_repair();
++    test_rebuild_failure();
++    free(g_model);
++    printf("blockraid_tests: %d checks passed\n", g_checks);
++    return 0;
++}
+diff --git a/tests/run_native_tests.sh b/tests/run_native_tests.sh
+index dc29410..7a04d60 100755
+--- a/tests/run_native_tests.sh
++++ b/tests/run_native_tests.sh
+@@ -13,4 +13,6 @@ $CC $F -DJPUSD_REQUEST_ENGINE_USER_TEST -Itests/shim tests/transport_tests.c $S/
+ $CC $F -DJPUSD_ENABLE_LAB_DATA_PLANE=1 -Itests/kshim -I$S tests/miniport_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport"
+ # The default compile must refuse ATTACH and leave capacity/session unpublished.
+ $CC $F -Itests/kshim -I$S tests/miniport_failclosed_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport-failclosed"
+-for t in scsi protocol engine transport miniport miniport-failclosed; do "$out/$t"; done
++# Block RAID core: model comparison, degraded/rebuild, crash recovery, fencing.
++$CC $F -Iwindows/JPUSD.BlockRaid tests/blockraid_tests.c windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c -o "$out/blockraid"
++for t in scsi protocol engine transport miniport miniport-failclosed blockraid; do "$out/$t"; done
+diff --git a/windows/Build-AttestationPackage.ps1 b/windows/Build-AttestationPackage.ps1
+new file mode 100644
+index 0000000..fd4eb8f
+--- /dev/null
++++ b/windows/Build-AttestationPackage.ps1
+@@ -0,0 +1,82 @@
++#Requires -Version 5.1
++<#
++.SYNOPSIS
++  Builds the CAB submitted to the Microsoft Partner Center hardware dashboard for attestation signing.
++.DESCRIPTION
++  Takes the Production-flavor Storport package (SYS + INF, optionally CAT), builds a CAB with makecab,
++  signs the CAB with the organisation's EV code-signing certificate (identified by thumbprint, normally on
++  a hardware token) and verifies the signature. Submission to Partner Center is a manual, authenticated
++  step; this script never contacts Microsoft and never fabricates approval.
++  Fails closed on any missing input.
++#>
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory = $true)][string]$PackageDirectory,
++    [Parameter(Mandatory = $true)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$EvCertThumbprint,
++    [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\attestation'),
++    [string]$TimestampUrl = 'http://timestamp.digicert.com'
++)
++$ErrorActionPreference = 'Stop'
++
++foreach ($name in @('JPUSD.Storport.sys', 'JPUSD.Storport.inf')) {
++    $path = Join-Path $PackageDirectory $name
++    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Attestation input missing: $path" }
++}
++if (Test-Path -LiteralPath (Join-Path $PackageDirectory 'JPUSD.Storport.Lab.sys')) {
++    throw 'Refusing to submit a directory that contains the lab driver.'
++}
++
++$cert = Get-ChildItem -Path Cert:\CurrentUser\My, Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
++    Where-Object { $_.Thumbprint -eq $EvCertThumbprint.ToUpperInvariant() } | Select-Object -First 1
++if (-not $cert) { throw 'The EV code-signing certificate with the given thumbprint is not present in the certificate store (insert the hardware token).' }
++if ($cert.NotAfter -lt (Get-Date)) { throw 'The EV code-signing certificate has expired.' }
++
++$signtoolItem = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
++    Sort-Object FullName -Descending | Select-Object -First 1
++if (-not $signtoolItem) { throw 'signtool.exe was not found (install the Windows SDK).' }
++$makecab = Join-Path $env:SystemRoot 'System32\makecab.exe'
++if (-not (Test-Path -LiteralPath $makecab)) { throw 'makecab.exe was not found.' }
++
++New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
++$cabPath = Join-Path $OutputDirectory 'JPUSD.Storport.attestation.cab'
++$ddfPath = Join-Path $OutputDirectory 'JPUSD.Storport.attestation.ddf'
++if (Test-Path -LiteralPath $cabPath) { Remove-Item -LiteralPath $cabPath -Force }
++
++$ddf = @(
++    '.OPTION EXPLICIT',
++    '.Set CabinetFileCountThreshold=0',
++    '.Set FolderFileCountThreshold=0',
++    '.Set FolderSizeThreshold=0',
++    '.Set MaxCabinetSize=0',
++    '.Set MaxDiskFileCount=0',
++    '.Set MaxDiskSize=0',
++    '.Set Cabinet=on',
++    '.Set Compress=on',
++    ('.Set CabinetNameTemplate=' + (Split-Path -Leaf $cabPath)),
++    ('.Set DiskDirectoryTemplate=' + $OutputDirectory),
++    '.Set DestinationDir=JPUSD.Storport',
++    ('"' + (Join-Path $PackageDirectory 'JPUSD.Storport.sys') + '"'),
++    ('"' + (Join-Path $PackageDirectory 'JPUSD.Storport.inf') + '"')
++)
++$catPath = Join-Path $PackageDirectory 'JPUSD.Storport.cat'
++if (Test-Path -LiteralPath $catPath) { $ddf += ('"' + $catPath + '"') }
++Set-Content -LiteralPath $ddfPath -Value $ddf -Encoding ASCII
++
++& $makecab /f $ddfPath
++if ($LASTEXITCODE -ne 0) { throw "makecab failed with exit code $LASTEXITCODE." }
++if (-not (Test-Path -LiteralPath $cabPath -PathType Leaf)) { throw 'makecab did not produce the CAB.' }
++
++& $signtoolItem.FullName sign /sha1 $cert.Thumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $cabPath
++if ($LASTEXITCODE -ne 0) { throw 'Signing the attestation CAB failed.' }
++& $signtoolItem.FullName verify /pa /v $cabPath
++if ($LASTEXITCODE -ne 0) { throw 'Signature verification of the attestation CAB failed.' }
++
++$sys = Get-FileHash -LiteralPath (Join-Path $PackageDirectory 'JPUSD.Storport.sys') -Algorithm SHA256
++$cab = Get-FileHash -LiteralPath $cabPath -Algorithm SHA256
++[pscustomobject]@{
++    Cab = $cabPath
++    CabSha256 = $cab.Hash
++    SysSha256 = $sys.Hash
++    SignerThumbprint = $cert.Thumbprint
++    NextStep = 'Submit the CAB under Hardware > Drivers > New submission in Partner Center, request attestation signing, and download the Microsoft-signed package. Nothing is approved until Microsoft returns it.'
++} | ConvertTo-Json -Depth 3
+diff --git a/windows/Build-Wdk.ps1 b/windows/Build-Wdk.ps1
+index c3e622c..fd5d4fc 100644
+--- a/windows/Build-Wdk.ps1
++++ b/windows/Build-Wdk.ps1
+@@ -2,7 +2,8 @@
+ [CmdletBinding()]
+ param(
+     [ValidateSet('Debug','Release')][string]$Configuration='Release',
+-    [string]$Platform='x64'
++    [string]$Platform='x64',
++    [ValidateSet('Lab','Production')][string]$PackageFlavor='Lab'
+ )
+ $ErrorActionPreference='Stop'
+ $repoRoot=Split-Path -Parent $PSScriptRoot
+@@ -14,6 +15,7 @@ if ($msbuild -notmatch '[\\/]amd64[\\/]') {
+ }
+ Write-Host "Using x64 MSBuild: $msbuild"
+ 
++$storportName = if ($PackageFlavor -eq 'Production') { 'JPUSD.Storport' } else { 'JPUSD.Storport.Lab' }
+ $projects = @(
+     @{
+         Name='WDM foundation smoke test'
+@@ -21,9 +23,9 @@ $projects = @(
+         Output=(Join-Path $repoRoot "artifacts\driver\$Configuration\JPUSD.Foundation.sys")
+     },
+     @{
+-        Name='Storport VMiniport lab scaffold'
++        Name="Storport VMiniport $PackageFlavor package"
+         Path=(Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.vcxproj')
+-        Output=(Join-Path $repoRoot "artifacts\driver\storport\$Configuration\JPUSD.Storport.Lab.sys")
++        Output=(Join-Path $repoRoot "artifacts\driver\storport\$Configuration\$storportName.sys")
+     }
+ )
+ 
+@@ -34,7 +36,7 @@ foreach ($project in $projects) {
+     }
+ 
+     Write-Host "Building $($project.Name): $($project.Path)"
+-    & $msbuild $project.Path /restore /m /nologo /v:detailed "/p:Configuration=$Configuration" "/p:Platform=$Platform" /p:SignMode=Off
++    & $msbuild $project.Path /restore /m /nologo /v:detailed "/p:Configuration=$Configuration" "/p:Platform=$Platform" "/p:JPUSD_PACKAGE_FLAVOR=$PackageFlavor" /p:SignMode=Off
+     if ($LASTEXITCODE -ne 0) {
+         throw "WDK MSBuild failed for $($project.Name) with exit code $LASTEXITCODE"
+     }
+@@ -51,7 +53,7 @@ foreach ($project in $projects) {
+         $packageDirectory = Join-Path (Split-Path -Parent $project.Output) 'JPUSD.Storport'
+ 
+         foreach ($extension in @('.sys','.inf','.cat')) {
+-            $packageFile = Join-Path $packageDirectory ("JPUSD.Storport.Lab" + $extension)
++            $packageFile = Join-Path $packageDirectory ($storportName + $extension)
+             if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
+                 throw "Expected lab driver package file missing: $packageFile"
+             }
+@@ -88,9 +90,9 @@ foreach ($project in $projects) {
+             throw 'InfVerif.exe was not found in the pinned WDK/SDK tool roots.'
+         }
+ 
+-        $packageInf = Join-Path $packageDirectory 'JPUSD.Storport.Lab.inf'
++        $packageInf = Join-Path $packageDirectory ($storportName + '.inf')
+         foreach ($mode in @('/w','/h')) {
+-            Write-Host "Running InfVerif $mode on lab-only Storport INF"
++            Write-Host "Running InfVerif $mode on the $PackageFlavor Storport INF"
+             & $infVerif.FullName $mode $packageInf
+             if ($LASTEXITCODE -ne 0) {
+                 throw "InfVerif $mode failed with exit code $LASTEXITCODE"
+diff --git a/windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c b/windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c
+new file mode 100644
+index 0000000..c400226
+--- /dev/null
++++ b/windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c
+@@ -0,0 +1,614 @@
++#include "JPUSD.BlockRaid.h"
++
++#include <string.h>
++
++#define JPR_RETRY (-100) /* internal: a member failed, state changed, retry */
++#define SB_MAGIC 0x31445241554A5055ull /* "UPJUARD1" little-endian tag */
++#define SB_VERSION 1u
++
++/* ---- helpers --------------------------------------------------------- */
++
++static uint32_t crc32_calc(const uint8_t *p, size_t n)
++{
++    uint32_t c = 0xFFFFFFFFu;
++    for (size_t i = 0; i < n; i++) {
++        c ^= p[i];
++        for (int k = 0; k < 8; k++)
++            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
++    }
++    return ~c;
++}
++
++static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
++static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
++static uint32_t get32(const uint8_t *p) { uint32_t v = 0; for (int i = 3; i >= 0; i--) v = (v << 8) | p[i]; return v; }
++static uint64_t get64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = (v << 8) | p[i]; return v; }
++
++static void xor_into(uint8_t *dst, const uint8_t *src, size_t n)
++{
++    for (size_t i = 0; i < n; i++) dst[i] ^= src[i];
++}
++
++size_t jpr_scratch_bytes(uint32_t chunk_sectors, uint32_t sector_size)
++{
++    return 3u * (size_t)chunk_sectors * sector_size;
++}
++
++static size_t chunk_bytes(const jpr_array *a)
++{
++    return (size_t)a->cfg.chunk_sectors * a->cfg.sector_size;
++}
++
++static uint8_t *buf0(jpr_array *a) { return a->scratch; }
++static uint8_t *buf1(jpr_array *a) { return a->scratch + chunk_bytes(a); }
++static uint8_t *buf2(jpr_array *a) { return a->scratch + 2u * chunk_bytes(a); }
++
++static uint32_t data_members(const jpr_array *a)
++{
++    return a->cfg.level == JPR_RAID5 ? a->cfg.members - 1u : 1u;
++}
++
++static uint64_t member_lba(const jpr_array *a, uint64_t row, uint32_t off)
++{
++    return JPR_META_SECTORS + row * a->cfg.chunk_sectors + off;
++}
++
++/* A member serves a row if it is online, or is rebuilding and already past it. */
++static int usable(const jpr_array *a, uint32_t m, uint64_t row)
++{
++    if (a->state[m] == JPR_MEMBER_ONLINE) return 1;
++    return a->state[m] == JPR_MEMBER_REBUILDING && row < a->rebuild_row;
++}
++
++static uint32_t unusable_count(const jpr_array *a, uint64_t row)
++{
++    uint32_t c = 0;
++    for (uint32_t m = 0; m < a->cfg.members; m++)
++        if (!usable(a, m, row)) c++;
++    return c;
++}
++
++static uint32_t parity_member(const jpr_array *a, uint64_t row)
++{
++    return (a->cfg.members - 1u) - (uint32_t)(row % a->cfg.members);
++}
++
++static uint32_t data_member(const jpr_array *a, uint64_t row, uint32_t d)
++{
++    return (parity_member(a, row) + 1u + d) % a->cfg.members;
++}
++
++uint32_t jpr_online_members(const jpr_array *a)
++{
++    uint32_t c = 0;
++    for (uint32_t m = 0; m < a->cfg.members; m++)
++        if (a->state[m] == JPR_MEMBER_ONLINE) c++;
++    return c;
++}
++
++int jpr_member_state(const jpr_array *a, uint32_t index)
++{
++    return index < a->cfg.members ? a->state[index] : JPR_E_PARAM;
++}
++
++static void update_failed_flag(jpr_array *a)
++{
++    uint32_t need = a->cfg.level == JPR_RAID5 ? a->cfg.members - 1u : 1u;
++    a->array_failed = jpr_online_members(a) < need;
++}
++
++/* ---- superblocks ----------------------------------------------------- */
++
++static void sb_encode(const jpr_array *a, uint32_t index, uint8_t *sector)
++{
++    memset(sector, 0, a->cfg.sector_size);
++    put64(sector + 0, SB_MAGIC);
++    put32(sector + 8, SB_VERSION);
++    put32(sector + 12, (uint32_t)a->cfg.level);
++    put32(sector + 16, a->cfg.members);
++    put32(sector + 20, index);
++    put32(sector + 24, a->cfg.sector_size);
++    put32(sector + 28, a->cfg.chunk_sectors);
++    put64(sector + 32, a->cfg.member_sectors);
++    put64(sector + 40, a->generation);
++    memcpy(sector + 48, a->cfg.uuid, 16);
++    put32(sector + 64, crc32_calc(sector, 64));
++}
++
++static int sb_decode(const jpr_array *a, uint32_t index, const uint8_t *s, uint64_t *generation)
++{
++    if (get64(s) != SB_MAGIC || get32(s + 8) != SB_VERSION) return 0;
++    if (get32(s + 64) != crc32_calc(s, 64)) return 0;
++    if (get32(s + 12) != (uint32_t)a->cfg.level || get32(s + 16) != a->cfg.members) return 0;
++    if (get32(s + 20) != index || get32(s + 24) != a->cfg.sector_size) return 0;
++    if (get32(s + 28) != a->cfg.chunk_sectors || get64(s + 32) != a->cfg.member_sectors) return 0;
++    if (memcmp(s + 48, a->cfg.uuid, 16) != 0) return 0;
++    *generation = get64(s + 40);
++    return 1;
++}
++
++static int write_sb(jpr_array *a, uint32_t m)
++{
++    uint8_t *s = buf2(a);
++    sb_encode(a, m, s);
++    for (uint64_t copy = 0; copy < 2; copy++) {
++        int rc = a->cfg.io[m].write(a->cfg.io[m].ctx, copy, 1, s);
++        if (rc != JPR_OK) return rc;
++    }
++    return a->cfg.io[m].flush(a->cfg.io[m].ctx);
++}
++
++/* Persist the current generation to every online member; members that cannot
++ * take it are failed and the generation advances again. */
++static int persist_sbs(jpr_array *a)
++{
++    int changed;
++    do {
++        changed = 0;
++        for (uint32_t m = 0; m < a->cfg.members; m++) {
++            if (a->state[m] != JPR_MEMBER_ONLINE) continue;
++            int rc = write_sb(a, m);
++            if (rc == JPR_E_ABORT) return rc;
++            if (rc != JPR_OK) {
++                a->state[m] = JPR_MEMBER_FAILED;
++                a->generation++;
++                changed = 1;
++            }
++        }
++    } while (changed);
++    update_failed_flag(a);
++    return JPR_OK;
++}
++
++static int mark_failed(jpr_array *a, uint32_t m)
++{
++    if (a->state[m] == JPR_MEMBER_FAILED) return JPR_OK;
++    a->state[m] = JPR_MEMBER_FAILED;
++    a->generation++;
++    update_failed_flag(a);
++    return persist_sbs(a);
++}
++
++/* Interprets a member-callback result. Returns JPR_OK, JPR_E_ABORT, or
++ * JPR_RETRY after failing the member. */
++static int member_result(jpr_array *a, uint32_t m, int rc)
++{
++    if (rc == JPR_OK) return JPR_OK;
++    if (rc == JPR_E_ABORT) return JPR_E_ABORT;
++    int frc = mark_failed(a, m);
++    if (frc == JPR_E_ABORT) return frc;
++    return JPR_RETRY;
++}
++
++static int mread(jpr_array *a, uint32_t m, uint64_t row, uint32_t off, uint32_t n, void *buf)
++{
++    return member_result(a, m, a->cfg.io[m].read(a->cfg.io[m].ctx, member_lba(a, row, off), n, buf));
++}
++
++static int mwrite(jpr_array *a, uint32_t m, uint64_t row, uint32_t off, uint32_t n, const void *buf)
++{
++    return member_result(a, m, a->cfg.io[m].write(a->cfg.io[m].ctx, member_lba(a, row, off), n, buf));
++}
++
++/* ---- open / geometry ------------------------------------------------- */
++
++int jpr_open(jpr_array *a, const jpr_config *cfg, uint8_t *scratch, size_t scratch_len)
++{
++    if (!a || !cfg || !scratch) return JPR_E_PARAM;
++    if (cfg->level != JPR_RAID1 && cfg->level != JPR_RAID5) return JPR_E_PARAM;
++    if (cfg->members > JPR_MAX_MEMBERS) return JPR_E_PARAM;
++    if (cfg->level == JPR_RAID1 && cfg->members < 2) return JPR_E_PARAM;
++    if (cfg->level == JPR_RAID5 && cfg->members < 3) return JPR_E_PARAM;
++    if (cfg->sector_size != 512u && cfg->sector_size != 4096u) return JPR_E_PARAM;
++    if (cfg->chunk_sectors == 0 || cfg->chunk_sectors > 2048u) return JPR_E_PARAM;
++    if (cfg->member_sectors <= JPR_META_SECTORS + cfg->chunk_sectors) return JPR_E_PARAM;
++    if (!cfg->intent.mark || !cfg->intent.clear || !cfg->intent.next_dirty) return JPR_E_PARAM;
++    for (uint32_t m = 0; m < cfg->members; m++)
++        if (!cfg->io[m].read || !cfg->io[m].write || !cfg->io[m].flush) return JPR_E_PARAM;
++    if (scratch_len < jpr_scratch_bytes(cfg->chunk_sectors, cfg->sector_size)) return JPR_E_PARAM;
++
++    memset(a, 0, sizeof(*a));
++    a->cfg = *cfg;
++    a->rows = (cfg->member_sectors - JPR_META_SECTORS) / cfg->chunk_sectors;
++    a->scratch = scratch;
++    a->scratch_len = scratch_len;
++    a->generation = 1;
++    for (uint32_t m = 0; m < cfg->members; m++) a->state[m] = JPR_MEMBER_FAILED;
++    a->array_failed = 1;
++    return JPR_OK;
++}
++
++uint64_t jpr_capacity_sectors(const jpr_array *a)
++{
++    return a->rows * a->cfg.chunk_sectors * data_members(a);
++}
++
++/* ---- row resync and verification ------------------------------------ */
++
++/* Recompute redundancy of one row from the data members. Returns JPR_OK,
++ * JPR_E_CORRUPT when redundancy was already lost, or another error. */
++static int resync_row(jpr_array *a, uint64_t row, int *lost_redundancy)
++{
++    uint32_t n = a->cfg.members, cs = a->cfg.chunk_sectors;
++    size_t cb = chunk_bytes(a);
++    *lost_redundancy = 0;
++
++    for (int attempt = 0; attempt <= (int)n; attempt++) {
++        if (a->array_failed) return JPR_E_FAILED;
++        int rc = JPR_OK;
++        if (a->cfg.level == JPR_RAID1) {
++            uint32_t src = n;
++            for (uint32_t m = 0; m < n; m++)
++                if (usable(a, m, row)) { src = m; break; }
++            if (src == n) return JPR_E_FAILED;
++            rc = mread(a, src, row, 0, cs, buf0(a));
++            for (uint32_t m = 0; rc == JPR_OK && m < n; m++)
++                if (m != src && usable(a, m, row)) rc = mwrite(a, m, row, 0, cs, buf0(a));
++        } else {
++            uint32_t p = parity_member(a, row);
++            if (!usable(a, p, row)) return JPR_OK; /* nothing to rewrite */
++            if (unusable_count(a, row) != 0) { *lost_redundancy = 1; return JPR_E_CORRUPT; }
++            memset(buf0(a), 0, cb);
++            for (uint32_t m = 0; rc == JPR_OK && m < n; m++) {
++                if (m == p) continue;
++                rc = mread(a, m, row, 0, cs, buf1(a));
++                if (rc == JPR_OK) xor_into(buf0(a), buf1(a), cb);
++            }
++            if (rc == JPR_OK) rc = mwrite(a, p, row, 0, cs, buf0(a));
++        }
++        if (rc != JPR_RETRY) return rc;
++    }
++    return JPR_E_IO;
++}
++
++int jpr_scrub(jpr_array *a, int repair, uint64_t *mismatches)
++{
++    uint64_t bad = 0;
++    if (!a || !mismatches) return JPR_E_PARAM;
++    uint32_t n = a->cfg.members, cs = a->cfg.chunk_sectors;
++    size_t cb = chunk_bytes(a);
++    *mismatches = 0;
++    if (a->array_failed || jpr_online_members(a) != n) return JPR_E_STATE;
++    if (jpr_flush(a) != JPR_OK) return JPR_E_IO;
++
++    for (uint64_t row = 0; row < a->rows; row++) {
++        int ok = 1, rc = JPR_OK;
++        if (a->cfg.level == JPR_RAID1) {
++            rc = mread(a, 0, row, 0, cs, buf0(a));
++            for (uint32_t m = 1; rc == JPR_OK && m < n; m++) {
++                rc = mread(a, m, row, 0, cs, buf1(a));
++                if (rc == JPR_OK && memcmp(buf0(a), buf1(a), cb) != 0) ok = 0;
++            }
++        } else {
++            memset(buf0(a), 0, cb);
++            for (uint32_t m = 0; rc == JPR_OK && m < n; m++) {
++                rc = mread(a, m, row, 0, cs, buf1(a));
++                if (rc == JPR_OK) xor_into(buf0(a), buf1(a), cb);
++            }
++            for (size_t i = 0; rc == JPR_OK && i < cb; i++)
++                if (buf0(a)[i]) { ok = 0; break; }
++        }
++        if (rc == JPR_E_ABORT) return rc;
++        if (rc != JPR_OK) return JPR_E_IO;
++        if (!ok) {
++            bad++;
++            if (repair) {
++                int lost;
++                rc = resync_row(a, row, &lost);
++                if (rc != JPR_OK) return rc;
++            }
++        }
++    }
++    *mismatches = bad;
++    return repair ? jpr_flush(a) : JPR_OK;
++}
++
++/* ---- intent handling ------------------------------------------------- */
++
++static int in_pending(const jpr_array *a, uint64_t row)
++{
++    for (uint32_t i = 0; i < a->pending_count; i++)
++        if (a->pending[i] == row) return 1;
++    return 0;
++}
++
++static void forget_pending(jpr_array *a, uint64_t row)
++{
++    for (uint32_t i = 0; i < a->pending_count; i++)
++        if (a->pending[i] == row) {
++            a->pending[i] = a->pending[--a->pending_count];
++            return;
++        }
++}
++
++int jpr_flush(jpr_array *a)
++{
++    int result = JPR_OK;
++    if (a->array_failed) return JPR_E_FAILED;
++    for (uint32_t m = 0; m < a->cfg.members; m++) {
++        if (a->state[m] == JPR_MEMBER_FAILED) continue;
++        int rc = a->cfg.io[m].flush(a->cfg.io[m].ctx);
++        if (rc == JPR_E_ABORT) return rc;
++        if (rc != JPR_OK) {
++            int frc = mark_failed(a, m);
++            if (frc == JPR_E_ABORT) return frc;
++        }
++    }
++    if (a->array_failed) return JPR_E_FAILED;
++    while (a->pending_count) {
++        uint64_t row = a->pending[a->pending_count - 1u];
++        int rc = a->cfg.intent.clear(a->cfg.intent.ctx, row);
++        if (rc == JPR_E_ABORT) return rc;
++        if (rc != JPR_OK) { result = JPR_E_IO; break; }
++        a->pending_count--;
++    }
++    return result;
++}
++
++static int ensure_dirty(jpr_array *a, uint64_t row)
++{
++    if (in_pending(a, row)) return JPR_OK;
++    if (a->pending_count == JPR_PENDING_ROWS) {
++        int rc = jpr_flush(a);
++        if (rc != JPR_OK) return rc;
++    }
++    int rc = a->cfg.intent.mark(a->cfg.intent.ctx, row);
++    if (rc != JPR_OK) return rc == JPR_E_ABORT ? rc : JPR_E_IO;
++    a->pending[a->pending_count++] = row;
++    return JPR_OK;
++}
++
++/* ---- piece operations (never cross a chunk boundary) ----------------- */
++
++static int raid5_xor_others(jpr_array *a, uint64_t row, uint32_t off, uint32_t n,
++                            uint32_t skip, uint8_t *out)
++{
++    size_t bytes = (size_t)n * a->cfg.sector_size;
++    memset(out, 0, bytes);
++    for (uint32_t m = 0; m < a->cfg.members; m++) {
++        if (m == skip) continue;
++        if (!usable(a, m, row)) return JPR_E_FAILED;
++        int rc = mread(a, m, row, off, n, buf2(a));
++        if (rc != JPR_OK) return rc;
++        xor_into(out, buf2(a), bytes);
++    }
++    return JPR_OK;
++}
++
++static int piece_read(jpr_array *a, uint64_t row, uint32_t d, uint32_t off, uint32_t n, uint8_t *out)
++{
++    if (a->cfg.level == JPR_RAID1) {
++        for (uint32_t m = 0; m < a->cfg.members; m++) {
++            if (!usable(a, m, row)) continue;
++            return mread(a, m, row, off, n, out);
++        }
++        return JPR_E_FAILED;
++    }
++    if (unusable_count(a, row) > 1) return JPR_E_FAILED;
++    uint32_t m = data_member(a, row, d);
++    if (usable(a, m, row)) return mread(a, m, row, off, n, out);
++    return raid5_xor_others(a, row, off, n, m, out);
++}
++
++static int piece_write(jpr_array *a, uint64_t row, uint32_t d, uint32_t off, uint32_t n, const uint8_t *in)
++{
++    size_t bytes = (size_t)n * a->cfg.sector_size;
++    int rc;
++
++    if (a->cfg.level == JPR_RAID1) {
++        uint32_t wrote = 0;
++        if (unusable_count(a, row) == a->cfg.members) return JPR_E_FAILED;
++        rc = ensure_dirty(a, row);
++        if (rc != JPR_OK) return rc;
++        for (uint32_t m = 0; m < a->cfg.members; m++) {
++            if (!usable(a, m, row)) continue;
++            rc = mwrite(a, m, row, off, n, in);
++            if (rc == JPR_E_ABORT) return rc;
++            if (rc == JPR_OK) wrote++;
++        }
++        return wrote ? JPR_OK : JPR_E_FAILED;
++    }
++
++    if (unusable_count(a, row) > 1) return JPR_E_FAILED;
++    uint32_t p = parity_member(a, row), m = data_member(a, row, d);
++    rc = ensure_dirty(a, row);
++    if (rc != JPR_OK) return rc;
++
++    if (usable(a, m, row) && usable(a, p, row)) {
++        rc = mread(a, m, row, off, n, buf0(a));
++        if (rc != JPR_OK) return rc;
++        rc = mread(a, p, row, off, n, buf1(a));
++        if (rc != JPR_OK) return rc;
++        xor_into(buf1(a), buf0(a), bytes);
++        xor_into(buf1(a), in, bytes);
++        rc = mwrite(a, p, row, off, n, buf1(a)); /* parity first: see docs */
++        if (rc != JPR_OK) return rc;
++        return mwrite(a, m, row, off, n, in);
++    }
++    if (usable(a, m, row)) /* parity member lost: data only */
++        return mwrite(a, m, row, off, n, in);
++
++    /* data member lost: fold the new data into the XOR of surviving data */
++    memset(buf0(a), 0, bytes);
++    for (uint32_t k = 0; k < a->cfg.members; k++) {
++        if (k == p || k == m) continue;
++        rc = mread(a, k, row, off, n, buf1(a));
++        if (rc != JPR_OK) return rc;
++        xor_into(buf0(a), buf1(a), bytes);
++    }
++    xor_into(buf0(a), in, bytes);
++    return mwrite(a, p, row, off, n, buf0(a));
++}
++
++/* ---- public I/O ------------------------------------------------------ */
++
++static int range_ok(const jpr_array *a, uint64_t lba, uint32_t sectors)
++{
++    uint64_t cap = jpr_capacity_sectors(a);
++    return sectors != 0 && lba < cap && sectors <= cap - lba;
++}
++
++static int run_pieces(jpr_array *a, uint64_t lba, uint32_t sectors, uint8_t *buf, int is_write)
++{
++    uint32_t cs = a->cfg.chunk_sectors, dm = data_members(a);
++    while (sectors) {
++        uint64_t gc = lba / cs;
++        uint32_t off = (uint32_t)(lba % cs);
++        uint32_t n = cs - off < sectors ? cs - off : sectors;
++        uint64_t row = a->cfg.level == JPR_RAID5 ? gc / dm : gc;
++        uint32_t d = a->cfg.level == JPR_RAID5 ? (uint32_t)(gc % dm) : 0u;
++        int rc = JPR_RETRY;
++        for (uint32_t attempt = 0; rc == JPR_RETRY && attempt <= a->cfg.members; attempt++) {
++            if (a->array_failed) return JPR_E_FAILED;
++            rc = is_write ? piece_write(a, row, d, off, n, buf)
++                          : piece_read(a, row, d, off, n, buf);
++        }
++        if (rc == JPR_RETRY) rc = JPR_E_IO;
++        if (rc != JPR_OK) {
++            if (rc != JPR_E_ABORT && is_write) forget_pending(a, row); /* stays dirty on disk */
++            return rc;
++        }
++        lba += n; sectors -= n; buf += (size_t)n * a->cfg.sector_size;
++    }
++    return JPR_OK;
++}
++
++int jpr_read(jpr_array *a, uint64_t lba, uint32_t sectors, void *buf)
++{
++    if (!a || !buf) return JPR_E_PARAM;
++    if (a->array_failed) return JPR_E_FAILED;
++    if (!range_ok(a, lba, sectors)) return JPR_E_RANGE;
++    return run_pieces(a, lba, sectors, (uint8_t *)buf, 0);
++}
++
++int jpr_write(jpr_array *a, uint64_t lba, uint32_t sectors, const void *buf)
++{
++    if (!a || !buf) return JPR_E_PARAM;
++    if (a->array_failed) return JPR_E_FAILED;
++    if (!range_ok(a, lba, sectors)) return JPR_E_RANGE;
++    return run_pieces(a, lba, sectors, (uint8_t *)(uintptr_t)buf, 1);
++}
++
++/* ---- format / assemble / recover ------------------------------------ */
++
++int jpr_format(jpr_array *a)
++{
++    if (!a) return JPR_E_PARAM;
++    for (uint32_t m = 0; m < a->cfg.members; m++) a->state[m] = JPR_MEMBER_ONLINE;
++    a->generation = 1;
++    a->array_failed = 0;
++    a->pending_count = 0;
++    for (uint32_t m = 0; m < a->cfg.members; m++) {
++        int rc = write_sb(a, m);
++        if (rc != JPR_OK) { a->array_failed = 1; return rc == JPR_E_ABORT ? rc : JPR_E_IO; }
++    }
++    for (uint64_t row = 0; row < a->rows; row++) {
++        int lost, rc = resync_row(a, row, &lost);
++        if (rc != JPR_OK) return rc;
++    }
++    return jpr_flush(a);
++}
++
++int jpr_assemble(jpr_array *a)
++{
++    uint64_t gen[JPR_MAX_MEMBERS] = {0};
++    int valid[JPR_MAX_MEMBERS] = {0};
++    uint64_t best = 0;
++    if (!a) return JPR_E_PARAM;
++    a->pending_count = 0;
++    for (uint32_t m = 0; m < a->cfg.members; m++) {
++        for (uint64_t copy = 0; copy < 2 && !valid[m]; copy++) {
++            int rc = a->cfg.io[m].read(a->cfg.io[m].ctx, copy, 1, buf2(a));
++            if (rc == JPR_E_ABORT) return rc;
++            if (rc == JPR_OK && sb_decode(a, m, buf2(a), &gen[m])) valid[m] = 1;
++        }
++        if (valid[m] && gen[m] > best) best = gen[m];
++    }
++    for (uint32_t m = 0; m < a->cfg.members; m++)
++        a->state[m] = (valid[m] && gen[m] == best) ? JPR_MEMBER_ONLINE : JPR_MEMBER_FAILED;
++    a->generation = best ? best : 1;
++    update_failed_flag(a);
++    return a->array_failed ? JPR_E_FAILED : JPR_OK;
++}
++
++int jpr_recover(jpr_array *a, uint64_t *unrecoverable)
++{
++    uint64_t from = 0, row, lost_rows = 0;
++    if (!a || !unrecoverable) return JPR_E_PARAM;
++    *unrecoverable = 0;
++    if (a->array_failed) return JPR_E_FAILED;
++    while (a->cfg.intent.next_dirty(a->cfg.intent.ctx, from, &row)) {
++        int lost, rc = resync_row(a, row, &lost);
++        if (rc == JPR_E_ABORT) return rc;
++        if (lost) lost_rows++;
++        else if (rc != JPR_OK) return rc;
++        rc = a->cfg.intent.clear(a->cfg.intent.ctx, row);
++        if (rc != JPR_OK) return rc == JPR_E_ABORT ? rc : JPR_E_IO;
++        from = row + 1u;
++    }
++    *unrecoverable = lost_rows;
++    return jpr_flush(a);
++}
++
++/* ---- replacement and rebuild ---------------------------------------- */
++
++int jpr_replace_member(jpr_array *a, uint32_t index, const jpr_member_io *io)
++{
++    if (!a || !io || index >= a->cfg.members) return JPR_E_PARAM;
++    if (!io->read || !io->write || !io->flush) return JPR_E_PARAM;
++    if (a->state[index] != JPR_MEMBER_FAILED) return JPR_E_STATE;
++    a->cfg.io[index] = *io;
++    return JPR_OK;
++}
++
++int jpr_rebuild(jpr_array *a, uint32_t index)
++{
++    if (!a || index >= a->cfg.members) return JPR_E_PARAM;
++    uint32_t n = a->cfg.members, cs = a->cfg.chunk_sectors;
++    size_t cb = chunk_bytes(a);
++    if (a->state[index] != JPR_MEMBER_FAILED || a->array_failed) return JPR_E_STATE;
++    if (jpr_flush(a) != JPR_OK) return JPR_E_IO;
++    if (a->pending_count) return JPR_E_STATE;
++
++    a->state[index] = JPR_MEMBER_REBUILDING;
++    a->rebuild_row = 0;
++    for (uint64_t row = 0; row < a->rows; row++) {
++        int rc = JPR_OK;
++        if (a->cfg.level == JPR_RAID1) {
++            uint32_t src = n;
++            for (uint32_t m = 0; m < n; m++)
++                if (m != index && usable(a, m, row)) { src = m; break; }
++            if (src == n) { rc = JPR_E_FAILED; }
++            else rc = mread(a, src, row, 0, cs, buf0(a));
++        } else {
++            memset(buf0(a), 0, cb);
++            for (uint32_t m = 0; rc == JPR_OK && m < n; m++) {
++                if (m == index) continue;
++                if (!usable(a, m, row)) { rc = JPR_E_FAILED; break; }
++                rc = mread(a, m, row, 0, cs, buf1(a));
++                if (rc == JPR_OK) xor_into(buf0(a), buf1(a), cb);
++            }
++        }
++        if (rc == JPR_OK) {
++            rc = a->cfg.io[index].write(a->cfg.io[index].ctx, member_lba(a, row, 0), cs, buf0(a));
++            if (rc != JPR_OK && rc != JPR_E_ABORT) rc = JPR_E_IO;
++        }
++        if (rc != JPR_OK) {
++            if (rc == JPR_E_ABORT) return rc;
++            a->state[index] = JPR_MEMBER_FAILED;
++            update_failed_flag(a);
++            return rc == JPR_RETRY ? JPR_E_IO : rc;
++        }
++        a->rebuild_row = row + 1u;
++    }
++    int rc = a->cfg.io[index].flush(a->cfg.io[index].ctx);
++    if (rc != JPR_OK) {
++        a->state[index] = JPR_MEMBER_FAILED;
++        update_failed_flag(a);
++        return rc == JPR_E_ABORT ? rc : JPR_E_IO;
++    }
++    a->state[index] = JPR_MEMBER_ONLINE;
++    a->generation++;
++    update_failed_flag(a);
++    return persist_sbs(a);
++}
+diff --git a/windows/JPUSD.BlockRaid/JPUSD.BlockRaid.h b/windows/JPUSD.BlockRaid/JPUSD.BlockRaid.h
+new file mode 100644
+index 0000000..1fe63ff
+--- /dev/null
++++ b/windows/JPUSD.BlockRaid/JPUSD.BlockRaid.h
+@@ -0,0 +1,107 @@
++/*
++ * JP-USD block RAID core (RAID-1 mirror, RAID-5 rotating parity).
++ *
++ * Portable C11, no allocation, no OS calls: the caller supplies member I/O
++ * callbacks, a durable write-intent store and one scratch buffer. The same
++ * source is host-tested here and is linkable from a user-mode service or a
++ * kernel component. It is NOT validated on physical devices or under power
++ * loss; see docs/BLOCK_RAID.md for the exact guarantees and limits.
++ *
++ * Concurrency: one array object must be driven by one thread at a time.
++ * The caller serialises jpr_read/jpr_write/jpr_flush/jpr_recover/jpr_scrub/
++ * jpr_rebuild.
++ */
++#ifndef JPUSD_BLOCKRAID_H
++#define JPUSD_BLOCKRAID_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define JPR_MAX_MEMBERS 16u
++#define JPR_META_SECTORS 8u      /* reserved at the start of every member */
++#define JPR_PENDING_ROWS 64u     /* dirty rows awaiting flush before clear */
++
++enum jpr_level { JPR_RAID1 = 1, JPR_RAID5 = 5 };
++enum jpr_state { JPR_MEMBER_ONLINE = 0, JPR_MEMBER_FAILED = 1, JPR_MEMBER_REBUILDING = 2 };
++
++/* Return codes. Member callbacks may return JPR_OK, JPR_E_IO or JPR_E_ABORT. */
++enum {
++    JPR_OK = 0,
++    JPR_E_IO = -1,       /* member device error: the member is failed */
++    JPR_E_ABORT = -2,    /* host/power loss: stop at once, change no state */
++    JPR_E_RANGE = -3,
++    JPR_E_FAILED = -4,   /* more members lost than the level tolerates */
++    JPR_E_PARAM = -5,
++    JPR_E_CORRUPT = -6,
++    JPR_E_STATE = -7
++};
++
++typedef struct jpr_member_io {
++    int (*read)(void *ctx, uint64_t lba, uint32_t sectors, void *buf);
++    int (*write)(void *ctx, uint64_t lba, uint32_t sectors, const void *buf);
++    int (*flush)(void *ctx);
++    void *ctx;
++} jpr_member_io;
++
++/* Durable write-intent store. mark() must be durable before it returns. */
++typedef struct jpr_intent_ops {
++    int (*mark)(void *ctx, uint64_t row);
++    int (*clear)(void *ctx, uint64_t row);
++    /* Find the first dirty row >= from. Return 1 and set *row, or 0 if none. */
++    int (*next_dirty)(void *ctx, uint64_t from, uint64_t *row);
++    void *ctx;
++} jpr_intent_ops;
++
++typedef struct jpr_config {
++    int level;
++    uint32_t members;
++    uint32_t sector_size;      /* 512 or 4096; identical on every member */
++    uint32_t chunk_sectors;    /* sectors per chunk per member */
++    uint64_t member_sectors;   /* total sectors per member, metadata included */
++    uint8_t uuid[16];
++    jpr_member_io io[JPR_MAX_MEMBERS];
++    jpr_intent_ops intent;
++} jpr_config;
++
++typedef struct jpr_array {
++    jpr_config cfg;
++    uint64_t rows;
++    uint64_t generation;
++    uint64_t rebuild_row;
++    uint8_t state[JPR_MAX_MEMBERS];
++    int array_failed;
++    uint8_t *scratch;
++    size_t scratch_len;
++    uint64_t pending[JPR_PENDING_ROWS];
++    uint32_t pending_count;
++} jpr_array;
++
++size_t jpr_scratch_bytes(uint32_t chunk_sectors, uint32_t sector_size);
++
++/* Validates the configuration. Performs no I/O. */
++int jpr_open(jpr_array *a, const jpr_config *cfg, uint8_t *scratch, size_t scratch_len);
++/* Writes fresh superblocks and performs the initial parity/mirror resync. */
++int jpr_format(jpr_array *a);
++/* Reads superblocks, fences stale or foreign members, leaves the array online
++ * if enough members remain. Call jpr_recover() before accepting I/O. */
++int jpr_assemble(jpr_array *a);
++/* Resynchronises every dirty row. *unrecoverable counts rows whose redundancy
++ * was already lost when the crash happened (write hole while degraded). */
++int jpr_recover(jpr_array *a, uint64_t *unrecoverable);
++
++uint64_t jpr_capacity_sectors(const jpr_array *a);
++int jpr_read(jpr_array *a, uint64_t lba, uint32_t sectors, void *buf);
++int jpr_write(jpr_array *a, uint64_t lba, uint32_t sectors, const void *buf);
++/* Makes all prior writes durable on every member, then clears write intents. */
++int jpr_flush(jpr_array *a);
++
++/* Verifies (and optionally repairs) redundancy. Requires a fully online array. */
++int jpr_scrub(jpr_array *a, int repair, uint64_t *mismatches);
++/* Installs a replacement device for a failed member and rebuilds it. */
++int jpr_replace_member(jpr_array *a, uint32_t index, const jpr_member_io *io);
++int jpr_rebuild(jpr_array *a, uint32_t index);
++
++uint32_t jpr_online_members(const jpr_array *a);
++int jpr_member_state(const jpr_array *a, uint32_t index);
++
++#endif
+diff --git a/windows/JPUSD.Storport/JPUSD.Storport.inf b/windows/JPUSD.Storport/JPUSD.Storport.inf
+new file mode 100644
+index 0000000..8466fed
+--- /dev/null
++++ b/windows/JPUSD.Storport/JPUSD.Storport.inf
+@@ -0,0 +1,65 @@
++; JP-USD Storport virtual adapter - PRODUCTION package definition.
++;
++; This INF is the input to Microsoft attestation signing. It must not be
++; installed from an unsigned build on a production host. The package built from
++; this INF has the file-backed lab data plane compiled out; it remains inert
++; (v2 ATTACH is refused) until a validated production data plane exists.
++; The hardware ID differs from the lab package so the two can never bind to
++; each other's device nodes.
++
++[Version]
++Signature="$WINDOWS NT$"
++Class=SCSIAdapter
++ClassGuid={4D36E97B-E325-11CE-BFC1-08002BE10318}
++Provider=%Provider%
++DriverVer=12/12/2026,1.0.0.0
++CatalogFile=JPUSD.Storport.cat
++PnpLockdown=1
++
++[SourceDisksNames]
++1=%DiskDescription%,,,
++
++[SourceDisksFiles]
++JPUSD.Storport.sys=1
++
++[DestinationDirs]
++DefaultDestDir=13
++DriverCopy=13
++
++[Manufacturer]
++%Provider%=Models,NTamd64.10.0...16299
++
++[Models.NTamd64.10.0...16299]
++%DeviceDescription%=JPUSD_Install.NT,Root\JPUSDVirtualAdapter
++
++[ControlFlags]
++ExcludeFromSelect=*
++
++[JPUSD_Install.NT]
++CopyFiles=DriverCopy
++
++[JPUSD_Install.NT.Services]
++AddService=JPUSDVirtualAdapter,%SPSVCINST_ASSOCSERVICE%,JPUSD_Service_Install
++
++[JPUSD_Service_Install]
++ServiceType=%SERVICE_KERNEL_DRIVER%
++StartType=%SERVICE_DEMAND_START%
++ErrorControl=%SERVICE_ERROR_NORMAL%
++ServiceBinary=%13%\JPUSD.Storport.sys
++LoadOrderGroup="SCSI Miniport"
++AddReg=BusType_Install
++
++[BusType_Install]
++HKR,"Parameters","BusType",0x00010001,0x0000000E
++
++[DriverCopy]
++JPUSD.Storport.sys,,,1
++
++[Strings]
++Provider="JPUSD"
++DeviceDescription="JP-USD Storport Virtual Adapter"
++DiskDescription="JP-USD Storport Virtual Miniport"
++SPSVCINST_ASSOCSERVICE=0x00000002
++SERVICE_KERNEL_DRIVER=1
++SERVICE_DEMAND_START=3
++SERVICE_ERROR_NORMAL=1
+diff --git a/windows/JPUSD.Storport/JPUSD.Storport.vcxproj b/windows/JPUSD.Storport/JPUSD.Storport.vcxproj
+index 38b0da5..89d777f 100644
+--- a/windows/JPUSD.Storport/JPUSD.Storport.vcxproj
++++ b/windows/JPUSD.Storport/JPUSD.Storport.vcxproj
+@@ -24,10 +24,14 @@
+   </PropertyGroup>
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+   <PropertyGroup>
++    <JPUSD_PACKAGE_FLAVOR Condition="'$(JPUSD_PACKAGE_FLAVOR)'==''">Lab</JPUSD_PACKAGE_FLAVOR>
+     <JPUSD_ENABLE_LAB_DATA_PLANE Condition="'$(JPUSD_ENABLE_LAB_DATA_PLANE)'==''">0</JPUSD_ENABLE_LAB_DATA_PLANE>
++    <!-- A Production package can never carry the file-backed lab data plane. -->
++    <JPUSD_ENABLE_LAB_DATA_PLANE Condition="'$(JPUSD_PACKAGE_FLAVOR)'=='Production'">0</JPUSD_ENABLE_LAB_DATA_PLANE>
+     <OutDir>$(MSBuildThisFileDirectory)..\..\artifacts\driver\storport\$(Configuration)\</OutDir>
+     <IntDir>$(MSBuildThisFileDirectory)..\..\artifacts\obj\driver\storport\$(Configuration)\</IntDir>
+-    <TargetName>JPUSD.Storport.Lab</TargetName>
++    <TargetName Condition="'$(JPUSD_PACKAGE_FLAVOR)'!='Production'">JPUSD.Storport.Lab</TargetName>
++    <TargetName Condition="'$(JPUSD_PACKAGE_FLAVOR)'=='Production'">JPUSD.Storport</TargetName>
+   </PropertyGroup>
+   <ItemDefinitionGroup>
+     <ClCompile>
+@@ -50,7 +54,8 @@
+     <ClInclude Include="JPUSD.RequestEngine.h" />
+     <ClInclude Include="JPUSD.Transport.h" />
+     <ClInclude Include="JPUSD.Target.h" />
+-    <Inf Include="JPUSD.Storport.Lab.inf" />
++    <Inf Include="JPUSD.Storport.Lab.inf" Condition="'$(JPUSD_PACKAGE_FLAVOR)'!='Production'" />
++    <Inf Include="JPUSD.Storport.inf" Condition="'$(JPUSD_PACKAGE_FLAVOR)'=='Production'" />
+     <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver' or '$(ConfigurationType)'=='DynamicLibrary'" />
+   </ItemGroup>
+   <ItemGroup>
+diff --git a/windows/Test-WdkEnvironment.ps1 b/windows/Test-WdkEnvironment.ps1
+index 1fc5074..093fa5b 100644
+--- a/windows/Test-WdkEnvironment.ps1
++++ b/windows/Test-WdkEnvironment.ps1
+@@ -26,7 +26,17 @@ $labInfSource=Get-Content -LiteralPath $labInf -Raw
+ foreach($required in @('Class=SCSIAdapter','NTamd64.10.0...16299','Root\JPUSDStorportLab','SERVICE_DEMAND_START=3','DefaultDestDir=13','DriverCopy=13','ServiceBinary=%13%\JPUSD.Storport.Lab.sys','LAB ONLY','CatalogFile=JPUSD.Storport.Lab.cat')) {
+   if($labInfSource -notmatch [regex]::Escape($required)){throw "Lab INF contract missing: $required"}
+ }
+-if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf" />'){throw 'Storport lab INF is not included in the driver package project.'}
++if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf"'){throw 'Storport lab INF is not included in the driver package project.'}
++$prodInf=Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.inf'
++if(-not(Test-Path -LiteralPath $prodInf)){throw 'Production Storport INF is missing.'}
++$prodInfSource=Get-Content -LiteralPath $prodInf -Raw
++foreach($required in @('Class=SCSIAdapter','NTamd64.10.0...16299','Root\JPUSDVirtualAdapter','SERVICE_DEMAND_START=3','DefaultDestDir=13','DriverCopy=13','ServiceBinary=%13%\JPUSD.Storport.sys','CatalogFile=JPUSD.Storport.cat')) {
++  if($prodInfSource -notmatch [regex]::Escape($required)){throw "Production INF contract missing: $required"}
++}
++$prodInfCode=(($prodInfSource -split "`r?`n") | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
++if($prodInfCode -match 'Lab'){throw 'Production INF must not reference the lab package.'}
++if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.inf"'){throw 'Production INF is not included in the driver package project.'}
++if($miniportProjectSource -notmatch 'JPUSD_PACKAGE_FLAVOR.{1,4}==.Production.{1,3}0<'){throw 'Production flavor must force the lab data plane off.'}
+ if($miniportProjectSource -notmatch '<FilesToPackage Include="\$\(TargetPath\)"'){throw 'Storport SYS binary is not included in the driver package.'}
+ if($miniportProjectSource -notmatch '<DriverPackageType>PlugAndPlay</DriverPackageType>'){throw 'Storport lab package must be a PlugAndPlay package.'}
+ [pscustomobject]@{
+diff --git a/windows/Verify-AttestedDriverPackage.ps1 b/windows/Verify-AttestedDriverPackage.ps1
+new file mode 100644
+index 0000000..acc84e3
+--- /dev/null
++++ b/windows/Verify-AttestedDriverPackage.ps1
+@@ -0,0 +1,48 @@
++#Requires -Version 5.1
++<#
++.SYNOPSIS
++  Verifies the Microsoft-signed driver package returned by Partner Center before it may ship.
++.DESCRIPTION
++  Checks that JPUSD.Storport.sys/.inf/.cat exist, that SYS and CAT carry valid Authenticode
++  signatures whose signer is a Microsoft hardware-publisher identity, and that their SHA-256
++  hashes equal the DRIVER_*_SHA256 lines recorded in the independent approval evidence file.
++  Any failure throws. The catalog and SYS are never re-signed here: doing so would invalidate
++  Microsoft's signature.
++#>
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory = $true)][string]$PackageDirectory,
++    [Parameter(Mandatory = $true)][string]$EvidenceFile
++)
++$ErrorActionPreference = 'Stop'
++
++if (-not (Test-Path -LiteralPath $EvidenceFile -PathType Leaf)) { throw "Evidence file missing: $EvidenceFile" }
++$evidence = Get-Content -LiteralPath $EvidenceFile
++
++function Get-EvidenceValue([string]$key) {
++    $line = $evidence | Where-Object { $_ -match ('^' + [regex]::Escape($key) + '=') } | Select-Object -First 1
++    if (-not $line) { throw "Evidence file lacks $key=<value>." }
++    return ($line -split '=', 2)[1].Trim().ToUpperInvariant()
++}
++
++$expected = @{
++    'JPUSD.Storport.sys' = Get-EvidenceValue 'DRIVER_SYS_SHA256'
++    'JPUSD.Storport.inf' = Get-EvidenceValue 'DRIVER_INF_SHA256'
++    'JPUSD.Storport.cat' = Get-EvidenceValue 'DRIVER_CAT_SHA256'
++}
++$results = @()
++foreach ($name in $expected.Keys) {
++    $path = Join-Path $PackageDirectory $name
++    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Attested package file missing: $path" }
++    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
++    if ($hash -ne $expected[$name]) { throw "$name hash $hash does not match approved evidence $($expected[$name])." }
++    if ($name -ne 'JPUSD.Storport.inf') {
++        $sig = Get-AuthenticodeSignature -LiteralPath $path
++        if ($sig.Status -ne 'Valid') { throw "$name signature status is $($sig.Status), not Valid." }
++        $subject = [string]$sig.SignerCertificate.Subject
++        if ($subject -notmatch 'Microsoft') { throw "$name is not signed by a Microsoft identity: $subject" }
++    }
++    $results += [pscustomobject]@{ File = $name; Sha256 = $hash }
++}
++$results | ConvertTo-Json -Depth 3
++Write-Output 'Attested package matches the independent approval evidence.'
+diff --git a/windows/validation/Collect-ValidationEvidence.ps1 b/windows/validation/Collect-ValidationEvidence.ps1
+new file mode 100644
+index 0000000..67e9d95
+--- /dev/null
++++ b/windows/validation/Collect-ValidationEvidence.ps1
+@@ -0,0 +1,51 @@
++#Requires -Version 5.1
++<#
++.SYNOPSIS
++  Collects machine-readable evidence for the release gates after a validation run.
++.DESCRIPTION
++  Records OS build, driver file hashes and signatures, Driver Verifier settings, installed driver
++  packages and recent bugcheck events. The output supports an independent reviewer; it is not an
++  approval and never writes the APPROVED=YES marker.
++#>
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory = $true)][string]$PackageDirectory,
++    [string]$OutputDirectory = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'artifacts\evidence')
++)
++$ErrorActionPreference = 'Stop'
++New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
++$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
++$os = Get-CimInstance Win32_OperatingSystem
++
++$files = @()
++foreach ($file in Get-ChildItem -LiteralPath $PackageDirectory -File) {
++    $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
++    $files += [pscustomobject]@{
++        Name = $file.Name
++        Length = $file.Length
++        Sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
++        SignatureStatus = [string]$sig.Status
++        Signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { $null }
++        SignerThumbprint = if ($sig.SignerCertificate) { $sig.SignerCertificate.Thumbprint } else { $null }
++    }
++}
++$verifierOut = & (Join-Path $env:SystemRoot 'System32\verifier.exe') /querysettings 2>&1 | Out-String
++$pnp = & (Join-Path $env:SystemRoot 'System32\pnputil.exe') /enum-drivers 2>&1 | Out-String
++$bugchecks = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; Id = 1001 } -MaxEvents 20 -ErrorAction SilentlyContinue |
++    ForEach-Object { [pscustomobject]@{ Time = $_.TimeCreated; Message = $_.Message } })
++
++$record = [pscustomobject]@{
++    CollectedUtc = $stamp
++    Computer = $env:COMPUTERNAME
++    OsCaption = $os.Caption
++    OsVersion = $os.Version
++    OsBuild = $os.BuildNumber
++    DriverFiles = $files
++    DriverVerifierSettings = $verifierOut
++    InstalledDriverPackages = $pnp
++    RecentBugchecks = $bugchecks
++    Disclaimer = 'Evidence collection only. Approval requires the independent release authority and complete gate evidence.'
++}
++$out = Join-Path $OutputDirectory ("validation-$stamp.json")
++$record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $out -Encoding UTF8
++Write-Output $out
+diff --git a/windows/validation/Enable-DriverVerifier.ps1 b/windows/validation/Enable-DriverVerifier.ps1
+new file mode 100644
+index 0000000..5ddb60c
+--- /dev/null
++++ b/windows/validation/Enable-DriverVerifier.ps1
+@@ -0,0 +1,31 @@
++#Requires -Version 5.1
++<#
++.SYNOPSIS
++  Enables Driver Verifier standard checks for the JP-USD miniport on a SACRIFICIAL test machine.
++.DESCRIPTION
++  Driver Verifier deliberately bluechecks the machine on a violation. Run only in a disposable VM
++  or lab machine with kernel crash dumps enabled and a kernel debugger attached if possible.
++  Select the Storport-specific verification options in Driver Verifier Manager per Microsoft's
++  documentation; this script applies the standard flag set and reports the resulting settings.
++#>
++[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
++param(
++    [ValidateSet('Lab', 'Production')][string]$PackageFlavor = 'Lab',
++    [switch]$ConfirmSacrificialMachine
++)
++$ErrorActionPreference = 'Stop'
++$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
++if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run from an elevated PowerShell session.' }
++if (-not $ConfirmSacrificialMachine) { throw 'Pass -ConfirmSacrificialMachine to acknowledge that Driver Verifier can crash this machine.' }
++
++$driver = if ($PackageFlavor -eq 'Production') { 'JPUSD.Storport.sys' } else { 'JPUSD.Storport.Lab.sys' }
++$crash = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -ErrorAction Stop
++if ([int]$crash.CrashDumpEnabled -eq 0) { throw 'Kernel crash dumps are disabled. Enable them before using Driver Verifier.' }
++
++$verifier = Join-Path $env:SystemRoot 'System32\verifier.exe'
++if ($PSCmdlet.ShouldProcess($driver, 'Enable Driver Verifier standard settings (takes effect after reboot)')) {
++    & $verifier /standard /driver $driver
++    if ($LASTEXITCODE -ne 0) { throw "verifier.exe /standard failed with exit code $LASTEXITCODE." }
++    & $verifier /querysettings
++    Write-Output 'Reboot to activate Driver Verifier, run the validation workload, then collect evidence.'
++}
+diff --git a/windows/validation/Invoke-LabSmokeTest.ps1 b/windows/validation/Invoke-LabSmokeTest.ps1
+new file mode 100644
+index 0000000..9b02205
+--- /dev/null
++++ b/windows/validation/Invoke-LabSmokeTest.ps1
+@@ -0,0 +1,58 @@
++#Requires -Version 5.1
++<#
++.SYNOPSIS
++  End-to-end smoke test of the LAB Storport data plane inside a disposable Windows VM.
++.DESCRIPTION
++  Requires the lab driver installed and the lab data plane enabled with Configure-StorportLab.ps1.
++  Finds exactly one RAW disk whose size equals -CapacityBytes, initializes it, writes random data,
++  flushes, verifies SHA-256, restarts the JP-USD service, verifies again, and tears down.
++  It refuses to touch any disk unless that identification is unambiguous. This script has not been
++  run by the authors; its result is evidence only once executed and archived.
++#>
++[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
++param(
++    [Parameter(Mandatory = $true)][long]$CapacityBytes,
++    [ValidateRange(1, 1024)][int]$PayloadMiB = 64,
++    [switch]$ConfirmDisposableVm
++)
++$ErrorActionPreference = 'Stop'
++$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
++if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run from an elevated PowerShell session.' }
++if (-not $ConfirmDisposableVm) { throw 'Pass -ConfirmDisposableVm to acknowledge this initializes and formats a disk.' }
++$serviceName = 'JP-USD Storage Service'
++
++$candidates = @(Get-Disk | Where-Object { $_.Size -eq $CapacityBytes -and $_.PartitionStyle -eq 'RAW' -and -not $_.IsBoot -and -not $_.IsSystem })
++if ($candidates.Count -ne 1) { throw "Expected exactly one RAW non-system disk of $CapacityBytes bytes; found $($candidates.Count). Refusing to continue." }
++$disk = $candidates[0]
++Write-Output "Target disk $($disk.Number): $($disk.FriendlyName), $($disk.Size) bytes, bus $($disk.BusType)"
++
++$work = Join-Path $env:TEMP ('jpusd-smoke-' + [guid]::NewGuid().ToString('N'))
++New-Item -ItemType Directory -Path $work | Out-Null
++$payload = Join-Path $work 'payload.bin'
++$bytes = New-Object byte[] ($PayloadMiB * 1MB)
++[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
++[IO.File]::WriteAllBytes($payload, $bytes)
++$expected = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
++
++if ($PSCmdlet.ShouldProcess("Disk $($disk.Number)", 'Initialize GPT, create NTFS volume, write and verify payload')) {
++    try {
++        Initialize-Disk -Number $disk.Number -PartitionStyle GPT
++        $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
++        Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel 'JPUSDSMOKE' -Confirm:$false | Out-Null
++        $root = $partition.DriveLetter + ':\'
++        $target = Join-Path $root 'payload.bin'
++        Copy-Item -LiteralPath $payload -Destination $target
++        Write-VolumeCache -DriveLetter $partition.DriveLetter
++        $first = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
++        if ($first -ne $expected) { throw 'Hash mismatch after write.' }
++
++        Restart-Service -Name $serviceName -Force
++        Start-Sleep -Seconds 10
++        $second = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
++        if ($second -ne $expected) { throw 'Hash mismatch after service restart.' }
++        Write-Output "PASS: $PayloadMiB MiB round trip verified before and after a service restart."
++    }
++    finally {
++        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
++    }
++}
+-- 
+2.43.0
+

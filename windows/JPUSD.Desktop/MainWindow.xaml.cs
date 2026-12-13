@@ -145,11 +145,22 @@ public partial class MainWindow : Window
         {
             var poolExe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "pool", "JPUSD.PoolService.exe"));
             if (!File.Exists(poolExe)) throw new FileNotFoundException("Bundled file-pool service executable is missing.", poolExe);
-            var tokenPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".jp-usd", "control.token");
+            var dataRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "data"));
+            Directory.CreateDirectory(dataRoot);
+            var tokenPath = Path.Combine(dataRoot, "control.token");
             if (!await IsPoolApiAvailable())
             {
-                _poolService = Process.Start(new ProcessStartInfo(poolExe)
-                    { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(poolExe)! });
+                var poolStart = new ProcessStartInfo(poolExe)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = Path.GetDirectoryName(poolExe)!
+                };
+                poolStart.ArgumentList.Add("--root");
+                poolStart.ArgumentList.Add(dataRoot);
+                poolStart.ArgumentList.Add("--token-file");
+                poolStart.ArgumentList.Add(tokenPath);
+                _poolService = Process.Start(poolStart);
                 if (_poolService is null) throw new IOException("Could not start the file-pool service.");
                 var ready = false;
                 for (var attempt = 0; attempt < 40; attempt++)

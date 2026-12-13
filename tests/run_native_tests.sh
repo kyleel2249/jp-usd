@@ -13,4 +13,6 @@ $CC $F -DJPUSD_REQUEST_ENGINE_USER_TEST -Itests/shim tests/transport_tests.c $S/
 $CC $F -DJPUSD_ENABLE_LAB_DATA_PLANE=1 -Itests/kshim -I$S tests/miniport_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport"
 # The default compile must refuse ATTACH and leave capacity/session unpublished.
 $CC $F -Itests/kshim -I$S tests/miniport_failclosed_tests.c $S/JPUSD.Transport.c $S/JPUSD.RequestEngine.c $S/JPUSD.Target.c $D/JPUSD.ScsiProtocol.c -o "$out/miniport-failclosed"
-for t in scsi protocol engine transport miniport miniport-failclosed; do "$out/$t"; done
+# Block RAID core: model comparison, degraded/rebuild, crash recovery, fencing.
+$CC $F -Iwindows/JPUSD.BlockRaid tests/blockraid_tests.c windows/JPUSD.BlockRaid/JPUSD.BlockRaid.c -o "$out/blockraid"
+for t in scsi protocol engine transport miniport miniport-failclosed blockraid; do "$out/$t"; done

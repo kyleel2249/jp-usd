@@ -64,8 +64,8 @@ def inspect_alcor_package(package_root: str | os.PathLike[str]) -> dict[str, Any
         )
 
     ini_text = ini_path.read_text(encoding="latin-1")
-    version_match = re.search(r"(?m)^\\s*Ver\\s*=\\s*(.+?)\\s*$", ini_text)
-    controller_match = re.search(r"(?m)^\\s*CusInfo\\s*=\\s*(.+?)\\s*$", ini_text)
+    version_match = re.search(r"(?m)^\s*Ver\s*=\s*(.+?)\s*$", ini_text)
+    controller_match = re.search(r"(?m)^\s*CusInfo\s*=\s*(.+?)\s*$", ini_text)
     version = version_match.group(1).strip() if version_match else "unknown"
     controller_scope = controller_match.group(1).strip() if controller_match else "unknown"
 
@@ -139,9 +139,9 @@ def write_catalog(catalog: dict[str, Any], destination: str | os.PathLike[str]) 
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(catalog, stream, indent=2, ensure_ascii=False)
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, target)

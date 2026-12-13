@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug','Release')][string]$Configuration='Release',
-    [string]$Platform='x64'
+    [string]$Platform='x64',
+    [ValidateSet('Lab','Production')][string]$PackageFlavor='Lab'
 )
 $ErrorActionPreference='Stop'
 $repoRoot=Split-Path -Parent $PSScriptRoot
@@ -14,6 +15,7 @@ if ($msbuild -notmatch '[\\/]amd64[\\/]') {
 }
 Write-Host "Using x64 MSBuild: $msbuild"
 
+$storportName = if ($PackageFlavor -eq 'Production') { 'JPUSD.Storport' } else { 'JPUSD.Storport.Lab' }
 $projects = @(
     @{
         Name='WDM foundation smoke test'
@@ -21,9 +23,9 @@ $projects = @(
         Output=(Join-Path $repoRoot "artifacts\driver\$Configuration\JPUSD.Foundation.sys")
     },
     @{
-        Name='Storport VMiniport lab scaffold'
+        Name="Storport VMiniport $PackageFlavor package"
         Path=(Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.vcxproj')
-        Output=(Join-Path $repoRoot "artifacts\driver\storport\$Configuration\JPUSD.Storport.Lab.sys")
+        Output=(Join-Path $repoRoot "artifacts\driver\storport\$Configuration\$storportName.sys")
     }
 )
 
@@ -34,7 +36,7 @@ foreach ($project in $projects) {
     }
 
     Write-Host "Building $($project.Name): $($project.Path)"
-    & $msbuild $project.Path /restore /m /nologo /v:detailed "/p:Configuration=$Configuration" "/p:Platform=$Platform" /p:SignMode=Off
+    & $msbuild $project.Path /restore /m /nologo /v:detailed "/p:Configuration=$Configuration" "/p:Platform=$Platform" "/p:JPUSD_PACKAGE_FLAVOR=$PackageFlavor" /p:SignMode=Off
     if ($LASTEXITCODE -ne 0) {
         throw "WDK MSBuild failed for $($project.Name) with exit code $LASTEXITCODE"
     }
@@ -51,7 +53,7 @@ foreach ($project in $projects) {
         $packageDirectory = Join-Path (Split-Path -Parent $project.Output) 'JPUSD.Storport'
 
         foreach ($extension in @('.sys','.inf','.cat')) {
-            $packageFile = Join-Path $packageDirectory ("JPUSD.Storport.Lab" + $extension)
+            $packageFile = Join-Path $packageDirectory ($storportName + $extension)
             if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
                 throw "Expected lab driver package file missing: $packageFile"
             }
@@ -88,9 +90,9 @@ foreach ($project in $projects) {
             throw 'InfVerif.exe was not found in the pinned WDK/SDK tool roots.'
         }
 
-        $packageInf = Join-Path $packageDirectory 'JPUSD.Storport.Lab.inf'
+        $packageInf = Join-Path $packageDirectory ($storportName + '.inf')
         foreach ($mode in @('/w','/h')) {
-            Write-Host "Running InfVerif $mode on lab-only Storport INF"
+            Write-Host "Running InfVerif $mode on the $PackageFlavor Storport INF"
             & $infVerif.FullName $mode $packageInf
             if ($LASTEXITCODE -ne 0) {
                 throw "InfVerif $mode failed with exit code $LASTEXITCODE"

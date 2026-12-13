@@ -24,10 +24,14 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
+    <JPUSD_PACKAGE_FLAVOR Condition="'$(JPUSD_PACKAGE_FLAVOR)'==''">Lab</JPUSD_PACKAGE_FLAVOR>
     <JPUSD_ENABLE_LAB_DATA_PLANE Condition="'$(JPUSD_ENABLE_LAB_DATA_PLANE)'==''">0</JPUSD_ENABLE_LAB_DATA_PLANE>
+    <!-- A Production package can never carry the file-backed lab data plane. -->
+    <JPUSD_ENABLE_LAB_DATA_PLANE Condition="'$(JPUSD_PACKAGE_FLAVOR)'=='Production'">0</JPUSD_ENABLE_LAB_DATA_PLANE>
     <OutDir>$(MSBuildThisFileDirectory)..\..\artifacts\driver\storport\$(Configuration)\</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)..\..\artifacts\obj\driver\storport\$(Configuration)\</IntDir>
-    <TargetName>JPUSD.Storport.Lab</TargetName>
+    <TargetName Condition="'$(JPUSD_PACKAGE_FLAVOR)'!='Production'">JPUSD.Storport.Lab</TargetName>
+    <TargetName Condition="'$(JPUSD_PACKAGE_FLAVOR)'=='Production'">JPUSD.Storport</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -50,7 +54,8 @@
     <ClInclude Include="JPUSD.RequestEngine.h" />
     <ClInclude Include="JPUSD.Transport.h" />
     <ClInclude Include="JPUSD.Target.h" />
-    <Inf Include="JPUSD.Storport.Lab.inf" />
+    <Inf Include="JPUSD.Storport.Lab.inf" Condition="'$(JPUSD_PACKAGE_FLAVOR)'!='Production'" />
+    <Inf Include="JPUSD.Storport.inf" Condition="'$(JPUSD_PACKAGE_FLAVOR)'=='Production'" />
     <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver' or '$(ConfigurationType)'=='DynamicLibrary'" />
   </ItemGroup>
   <ItemGroup>

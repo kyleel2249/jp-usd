@@ -26,7 +26,17 @@ $labInfSource=Get-Content -LiteralPath $labInf -Raw
 foreach($required in @('Class=SCSIAdapter','NTamd64.10.0...16299','Root\JPUSDStorportLab','SERVICE_DEMAND_START=3','DefaultDestDir=13','DriverCopy=13','ServiceBinary=%13%\JPUSD.Storport.Lab.sys','LAB ONLY','CatalogFile=JPUSD.Storport.Lab.cat')) {
   if($labInfSource -notmatch [regex]::Escape($required)){throw "Lab INF contract missing: $required"}
 }
-if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf" />'){throw 'Storport lab INF is not included in the driver package project.'}
+if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.Lab.inf"'){throw 'Storport lab INF is not included in the driver package project.'}
+$prodInf=Join-Path $PSScriptRoot 'JPUSD.Storport\JPUSD.Storport.inf'
+if(-not(Test-Path -LiteralPath $prodInf)){throw 'Production Storport INF is missing.'}
+$prodInfSource=Get-Content -LiteralPath $prodInf -Raw
+foreach($required in @('Class=SCSIAdapter','NTamd64.10.0...16299','Root\JPUSDVirtualAdapter','SERVICE_DEMAND_START=3','DefaultDestDir=13','DriverCopy=13','ServiceBinary=%13%\JPUSD.Storport.sys','CatalogFile=JPUSD.Storport.cat')) {
+  if($prodInfSource -notmatch [regex]::Escape($required)){throw "Production INF contract missing: $required"}
+}
+$prodInfCode=(($prodInfSource -split "`r?`n") | Where-Object { $_ -notmatch '^\s*;' }) -join "`n"
+if($prodInfCode -match 'Lab'){throw 'Production INF must not reference the lab package.'}
+if($miniportProjectSource -notmatch '<Inf Include="JPUSD.Storport.inf"'){throw 'Production INF is not included in the driver package project.'}
+if($miniportProjectSource -notmatch 'JPUSD_PACKAGE_FLAVOR.{1,4}==.Production.{1,3}0<'){throw 'Production flavor must force the lab data plane off.'}
 if($miniportProjectSource -notmatch '<FilesToPackage Include="\$\(TargetPath\)"'){throw 'Storport SYS binary is not included in the driver package.'}
 if($miniportProjectSource -notmatch '<DriverPackageType>PlugAndPlay</DriverPackageType>'){throw 'Storport lab package must be a PlugAndPlay package.'}
 [pscustomobject]@{

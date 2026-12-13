@@ -1,0 +1,65 @@
+; JP-USD Storport virtual adapter - PRODUCTION package definition.
+;
+; This INF is the input to Microsoft attestation signing. It must not be
+; installed from an unsigned build on a production host. The package built from
+; this INF has the file-backed lab data plane compiled out; it remains inert
+; (v2 ATTACH is refused) until a validated production data plane exists.
+; The hardware ID differs from the lab package so the two can never bind to
+; each other's device nodes.
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=SCSIAdapter
+ClassGuid={4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/12/2026,1.0.0.0
+CatalogFile=JPUSD.Storport.cat
+PnpLockdown=1
+
+[SourceDisksNames]
+1=%DiskDescription%,,,
+
+[SourceDisksFiles]
+JPUSD.Storport.sys=1
+
+[DestinationDirs]
+DefaultDestDir=13
+DriverCopy=13
+
+[Manufacturer]
+%Provider%=Models,NTamd64.10.0...16299
+
+[Models.NTamd64.10.0...16299]
+%DeviceDescription%=JPUSD_Install.NT,Root\JPUSDVirtualAdapter
+
+[ControlFlags]
+ExcludeFromSelect=*
+
+[JPUSD_Install.NT]
+CopyFiles=DriverCopy
+
+[JPUSD_Install.NT.Services]
+AddService=JPUSDVirtualAdapter,%SPSVCINST_ASSOCSERVICE%,JPUSD_Service_Install
+
+[JPUSD_Service_Install]
+ServiceType=%SERVICE_KERNEL_DRIVER%
+StartType=%SERVICE_DEMAND_START%
+ErrorControl=%SERVICE_ERROR_NORMAL%
+ServiceBinary=%13%\JPUSD.Storport.sys
+LoadOrderGroup="SCSI Miniport"
+AddReg=BusType_Install
+
+[BusType_Install]
+HKR,"Parameters","BusType",0x00010001,0x0000000E
+
+[DriverCopy]
+JPUSD.Storport.sys,,,1
+
+[Strings]
+Provider="JPUSD"
+DeviceDescription="JP-USD Storport Virtual Adapter"
+DiskDescription="JP-USD Storport Virtual Miniport"
+SPSVCINST_ASSOCSERVICE=0x00000002
+SERVICE_KERNEL_DRIVER=1
+SERVICE_DEMAND_START=3
+SERVICE_ERROR_NORMAL=1

@@ -34,8 +34,9 @@ The supplied xT23/xT24 package contains the Alcor X3 controller API, USB communi
 libraries, low-level flash libraries, ECC support, burn-in/read-write test components,
 serial-number support, Windows driver packages, configuration files, and BIN resources.
 
-The package exposes a large module map and flash profile table. Two mapping targets
-remain unresolved in the supplied archive:
+The supplied package currently indexes 266 flash-profile entries, 195 module mappings,
+and 226 BIN assets across the controller's BIN, DGD_BIN, and SCAN_BIN folders. Two
+mapping targets remain unresolved in the supplied archive:
 
 - `28_Micron16T_LS_04.bin`
 - `36_HY3DM1.bin`

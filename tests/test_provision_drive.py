@@ -12,7 +12,7 @@ function Get-Disk {
     $d = [pscustomobject]@{ Number=2; UniqueId='JPUSD-DISK-02'; SerialNumber='SERIAL-02';
         FriendlyName='JPUSD Test Drive'; Size=64GB; PartitionStyle='RAW';
         IsBoot=$false; IsSystem=$false; IsOffline=$false; IsReadOnly=$false }
-    if ($Number -ne 2) { throw 'unexpected disk number' }
+    if ($PSBoundParameters.ContainsKey('Number') -and $Number -ne 2) { throw 'unexpected disk number' }
     return $d
 }
 function Get-Partition {

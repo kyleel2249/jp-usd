@@ -1,4 +1,4 @@
-name: Windows executable package
+name: Portable Windows application package
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -64,16 +64,13 @@ jobs:
           python -m PyInstaller --clean --noconfirm --onefile --name JPUSD.PoolService --paths . --add-data "ui/index.html;ui" windows/PoolServiceLauncher.py
           if ($LASTEXITCODE -ne 0) { throw 'File-pool service packaging failed.' }
           if (-not (Test-Path dist/JPUSD.PoolService.exe)) { throw 'File-pool service EXE missing.' }
-      - name: Assemble installable application package
+      - name: Assemble portable application package
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path artifacts/package/pool | Out-Null
           Copy-Item dist/JPUSD.PoolService.exe artifacts/package/pool/JPUSD.PoolService.exe
-          Copy-Item windows/Install-JPUSD.ps1 artifacts/package/Install-JPUSD.ps1
-          Copy-Item windows/Setup-JPUSD.ps1 artifacts/package/Setup-JPUSD.ps1
-          Copy-Item windows/Setup-JPUSD.cmd artifacts/package/Setup-JPUSD.cmd
-          Copy-Item windows/Rollback-JPUSD.ps1 artifacts/package/Rollback-JPUSD.ps1
+          Copy-Item windows/JP-USD.cmd artifacts/package/JP-USD.cmd
           Copy-Item windows/Configure-StorportLab.ps1 artifacts/package/Configure-StorportLab.ps1
           Copy-Item windows/StorageSpacesBackend.ps1 artifacts/package/StorageSpacesBackend.ps1
           Copy-Item windows/PhysicalExtentProvider.ps1 artifacts/package/PhysicalExtentProvider.ps1
@@ -94,10 +91,10 @@ jobs:
             if ((Get-Item $file).Length -le 0) { throw "Published EXE is empty: $file" }
           }
           Compress-Archive -Path artifacts/package/* -DestinationPath artifacts/JP-USD-Windows-x64.zip -Force
-      - name: Upload Windows executables and installer package
+      - name: Upload portable Windows application
         uses: actions/upload-artifact@v7
         with:
-          name: JP-USD-Windows-x64-${{ github.sha }}
+          name: JP-USD-Portable-Windows-x64-${{ github.sha }}
           path: |
             artifacts/JP-USD-Windows-x64.zip
             artifacts/package/service/JPUSD.Service.exe

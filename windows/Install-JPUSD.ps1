@@ -1,13 +1,14 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param([string]$InstallRoot=(Join-Path $env:ProgramFiles 'JP-USD'))
+param([string]$InstallRoot=(Join-Path $env:SystemDrive 'JP-USD'), [string]$OperatorSid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 $ErrorActionPreference='Stop'
 $sourceRoot=$PSScriptRoot
 $serviceSource=Join-Path $sourceRoot 'service\JPUSD.Service.exe'
 $desktopSource=Join-Path $sourceRoot 'desktop\JPUSD.Desktop.exe'
 $poolSource=Join-Path $sourceRoot 'pool\JPUSD.PoolService.exe'
 if (-not (Test-Path $serviceSource) -or -not (Test-Path $desktopSource) -or -not (Test-Path $poolSource)) { throw 'Publish package is incomplete. Extract the complete JP-USD Windows package before installation.' }
-$operatorSid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ([string]::IsNullOrWhiteSpace($OperatorSid) -or $OperatorSid -notmatch '^S-1-') { throw 'A valid interactive Windows operator SID is required.' }
+$operatorSid=$OperatorSid
 $serviceName='JPUSDStorage'
 $parent=Split-Path -Parent $InstallRoot
 New-Item -ItemType Directory -Force -Path $parent | Out-Null
@@ -42,10 +43,22 @@ try {
     New-Item -Path 'HKLM:\SOFTWARE\JPUSD' -Force | Out-Null
     New-ItemProperty -Path 'HKLM:\SOFTWARE\JPUSD' -Name OperatorSid -Value $operatorSid -PropertyType String -Force | Out-Null
     Start-Service -Name $serviceName
+    (Get-Service -Name $serviceName).WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
+    $desktopExe=Join-Path $InstallRoot 'desktop\JPUSD.Desktop.exe'
+    $startMenuFolder=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'JP-USD'
+    New-Item -ItemType Directory -Force -Path $startMenuFolder | Out-Null
+    $shell=New-Object -ComObject WScript.Shell
+    $shortcut=$shell.CreateShortcut((Join-Path $startMenuFolder 'JP-USD.lnk'))
+    $shortcut.TargetPath=$desktopExe
+    $shortcut.WorkingDirectory=(Split-Path -Parent $desktopExe)
+    $shortcut.Description='JP-USD Storage Engineering Platform'
+    $shortcut.Save()
     if (Test-Path $rollbackRoot) { Remove-Item -LiteralPath $rollbackRoot -Recurse -Force }
     if (Test-Path $backup) { Move-Item -LiteralPath $backup -Destination $rollbackRoot }
     Write-Host "JP-USD installed. Signed-in operator SID $operatorSid is authorized for the service control pipe."
-    Write-Host "Desktop: $(Join-Path $InstallRoot 'desktop\JPUSD.Desktop.exe')"
+    Write-Host "Install location: $InstallRoot"
+    Write-Host "Desktop: $desktopExe"
+    Write-Host "Start Menu: $(Join-Path $startMenuFolder 'JP-USD.lnk')"
     Write-Host 'The desktop can launch the bundled authenticated file-pool console. Native disk inventory remains read-only; no virtual disk driver is installed.'
 }
 catch {

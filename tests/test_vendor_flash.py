@@ -19,14 +19,14 @@ class VendorFlashTests(unittest.TestCase):
         for folder in ("BIN", "DGD_BIN", "SCAN_BIN"):
             (controller / folder).mkdir(parents=True)
         (self.root / "AlcorMP.ini").write_text(
-            "[MAIN]\\nVer=20.09.04.00\\nCusInfo=xT23 xT24\\n", encoding="utf-8"
+            "[MAIN]\nVer=20.09.04.00\nCusInfo=xT23 xT24\n", encoding="utf-8"
         )
         (controller / "ModuleList.ini").write_text(
-            "[MODULE_MAPPING]\\nFlash_A.bin = Flash_A.bin\\nFlash_Missing.bin = nope.bin\\n",
+            "[MODULE_MAPPING]\nFlash_A.bin = Flash_A.bin\nFlash_Missing.bin = nope.bin\n",
             encoding="utf-8",
         )
         (controller / "FlashList.ini").write_text(
-            "[MODULE_FETURE]\\nFlash_A.bin = 1,2,3,0004\\n", encoding="utf-8"
+            "[MODULE_FETURE]\nFlash_A.bin = 1,2,3,0004\n", encoding="utf-8"
         )
         (controller / "BIN" / "Flash_A.bin").write_bytes(b"alcor firmware module test")
 

@@ -7,6 +7,7 @@ This is a metadata/workflow layer, not a generic firmware disassembler/flasher.
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 import re
 import sqlite3
@@ -305,13 +306,29 @@ class ManufacturingRegistry:
             CREATE INDEX IF NOT EXISTS manufacturing_tests_device ON manufacturing_tests(unique_id,created);
             """)
 
+    @contextmanager
     def _db(self):
+        """Yield a configured connection and always release its OS file handle.
+
+        sqlite3.Connection's context manager commits/rolls back transactions but
+        does not close the connection. Explicit closure is required on Windows,
+        where an open handle prevents temporary-directory cleanup and safe DB
+        replacement during service maintenance.
+        """
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA foreign_keys=ON")
+            try:
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+        finally:
+            db.close()
 
     def _log(self, entry):
         if self.audit:

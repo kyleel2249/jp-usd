@@ -2,20 +2,22 @@
 
 **Status:** Windows .NET service/WPF control-plane prototype with signed-in operator SID authorization; automated self-contained Windows EXE packaging; bundled authenticated Python file-pool service and browser console; transactional whole-file replicas and hash-chained audit reference implementation. Not yet a production virtual block device or certified storage product.
 
-## Windows application package
-- `windows/JPUSD.Service` — LocalSystem Windows service with exact operator-SID named-pipe ACL and per-request client identity validation. Current native commands: identity, status and read-only physical-disk inventory.
-- `windows/JPUSD.Desktop` — native WPF operator UI with identity/status, disk inventory and launch of the bundled file-pool console.
-- `windows/PoolServiceLauncher.py` — PyInstaller entry point for the Python storage service.
-- `windows/Install-JPUSD.ps1` — elevated staged installer targeting the system-drive root (`C:\\JP-USD` by default), with failure rollback and retained previous-version rollback.
-- `windows/Setup-JPUSD.cmd` / `windows/Setup-JPUSD.ps1` — double-click bootstrapper; captures the interactive user's SID before UAC elevation, installs the full package, registers and starts the service, creates a Start Menu shortcut, and launches the desktop.
-- `windows/Rollback-JPUSD.ps1` — swaps back to the retained previous application version.
-- `.github/workflows/windows-exe.yml` — automatically builds the service EXE, desktop EXE and file-pool service EXE on relevant pushes to `main`.
+## Portable Windows application package
+- `windows/JPUSD.Desktop` — self-contained WPF desktop application.
+- `windows/JPUSD.Service` — companion control process. In portable mode it runs as a normal child process in the signed-in user's session; it does not register a Windows service or read/write the JP-USD registry configuration.
+- `windows/PoolServiceLauncher.py` — PyInstaller entry point for the bundled Python storage service.
+- `windows/JP-USD.cmd` — simple launcher for the portable package.
+- `.github/workflows/windows-exe.yml` — builds self-contained Windows x64 executables and assembles the portable ZIP.
 
-## Download and install
-Open the repository Actions tab and select the latest **Windows executable package** run. Download the artifact named `JP-USD-Windows-x64-<commit>` and extract it. Double-click `Setup-JPUSD.cmd` and approve the Windows UAC prompt. The bootstrapper installs the complete package under the system-drive root (normally `C:\JP-USD`), registers and starts the Windows service, authorizes the interactive Windows account that launched setup, creates a Start Menu shortcut, and opens the desktop. No manual PowerShell command is required. The installer retains the previous version for rollback.
+## Run without installing
+Download the latest **Portable Windows application package** artifact from the repository Actions tab, extract the ZIP to any writable folder (including a USB drive), and double-click `JP-USD.cmd`. You can also launch `desktop/JPUSD.Desktop.exe` directly.
 
-The package is currently an unsigned CI build, not a publisher-signed commercial installer. Production signing and release remain gated on a verified publisher certificate, a validated driver package and independent hardware-validation evidence.
+The application does not install files into `C:\\Windows` or `Program Files`, does not register a Windows service, does not create an installer registry key, and does not require UAC elevation. The desktop starts its companion control process from the extracted `service` folder and stops that process when the desktop closes. Keep the extracted folder structure intact: `desktop`, `service`, and `pool` must remain alongside the launcher.
 
+JP-USD's file-pool database and authentication token remain in the current user's `%USERPROFILE%\\.jp-usd` data directory so they persist independently of the folder used to launch the app. This is a portable user-mode application, not a kernel driver or a production virtual block device. Some advanced Windows storage operations may still require administrator privileges and remain unavailable unless their safety gates are satisfied.
+
+The CI package is currently unsigned. Windows SmartScreen may show an unknown-publisher warning; do not bypass security warnings unless you have verified the artifact and its provenance.
+ 
 ## File-pool management console
 The WPF desktop launches the bundled `JPUSD.PoolService.exe` under the signed-in user's account and opens the local authenticated console. The Python API binds only to loopback and uses a generated bearer token in the user's `%USERPROFILE%\.jp-usd\control.token`. It supports member registration, whole-file replica placement, verification, interrupted transaction reconciliation and hash-chain audit verification.
 

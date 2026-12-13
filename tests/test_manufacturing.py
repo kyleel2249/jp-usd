@@ -33,6 +33,12 @@ class ManufacturingTests(unittest.TestCase):
         self.assertEqual(d["firmware_profile"]["flash_enabled"],False)
         self.assertEqual(d["provisioning_profile"]["mode"],"DRY_RUN")
         self.assertEqual(len(d["firmware_history"]),1)
+    def test_stable_id_serial_collision_is_not_merged(self):
+        replacement = {**INVENTORY, "disks":[{**INVENTORY["disks"][0], "serialNumber":"replacement-serial"}]}
+        with self.assertRaises(ValueError):
+            self.reg.sync_inventory(replacement)
+        self.assertEqual(self.reg.device("uid-1")["serial"], "serial-1")
+
     def test_profile_revision_and_conflict(self):
         d=self.reg.device("uid-1")
         r=self.reg.update_profile("uid-1","firmware",{"controller":"Phison PS5018-E18"},d["firmware_profile"]["revision"])

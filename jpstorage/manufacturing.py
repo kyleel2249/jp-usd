@@ -355,7 +355,9 @@ class ManufacturingRegistry:
                     "pci_device_id": str(evidence.get("pci_device_id") or evidence.get("pciDeviceId") or ""),
                 }
                 fingerprint = self._fingerprint(identity)
-                old = db.execute("SELECT hardware_fingerprint,firmware_version FROM devices WHERE unique_id=?", (uid,)).fetchone()
+                old = db.execute("SELECT hardware_fingerprint,firmware_version,serial FROM devices WHERE unique_id=?", (uid,)).fetchone()
+                if old is not None and old["serial"] != serial:
+                    raise ManufacturingError("Stable unique ID is now associated with a different serial; refusing to merge two physical drives.")
                 device_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "jp-usd:" + uid + ":" + serial))
                 db.execute("""INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(unique_id) DO UPDATE SET

@@ -29,31 +29,26 @@ The file-pool service also provides a background **integrity scrub** (re-hash ev
 ## Capacity testing and local drives
 The console tests a drive's real capacity, and `windows/LocalDrive.ps1` presents removable-drive space as a fixed local disk. The installer places the drive tools in `Program Files\JP-USD\tools`. See `docs/CAPACITY_AND_LOCAL_DRIVES.md`.
 
+## Manufacturing provisioning and firmware development
+`windows/Provision-Drive.ps1` adds repeatable, dry-run-first provisioning for verified blank physical drives: GPT/MBR, NTFS/ReFS/exFAT/FAT32, configurable partition sizing, volume labels and allocation units, with serial + stable-ID confirmation and identity revalidation. See `docs/PROVISIONING.md`.
+
+The current firmware manager supports inspection and guarded updates using verified vendor images; it is not a generic firmware binary patcher/compiler. Model-specific custom firmware editing requires a controller/SoC-specific source/build adapter, signed reproducible builds and a recovery procedure. See `docs/PROVISIONING.md` for the staged manufacturing workflow and required hardware profile.
+
 ## Reference storage engine
 SQLite WAL/FULL metadata, whole-file allocation, synchronous file replicas, streaming SHA-256 checks, staged writes, expected-replica metadata, interrupted transaction reconciliation, hash-chained audit log and a file-backed RAID-5 WAL reference backend with tests. These are userspace reference components, not a kernel-integrated block-storage implementation.
 
 ## Native Windows physical storage backend
-
 The Windows package includes a guarded integration with Microsoft's Storage Spaces provider for physical-disk inventory, preflight planning, pool and virtual-disk creation, and repair/rebuild job monitoring. See `docs/WINDOWS_STORAGE_SPACES_BACKEND.md`. The create workflow requires explicit execution, exact physical-disk identity confirmation, a data-loss acknowledgement and PowerShell confirmation.
 
 Storage Spaces consumes whole eligible physical disks; it cannot claim only arbitrary unallocated partition ranges. The JP-USD Storport/physical raw-disk implementation, partial-disk reservation, hardware validation, driver signing and Microsoft certification are not complete. Do not use the file-backed lab engine for production data.
 
 ## Shared pools and independent drives
+The authenticated local API includes a persistent storage-topology catalogue. It can import read-only Windows disk inventory, keep non-removable disks in an independent-fixed role, and create shared-pool topology plans spanning mixed supported drive types and models. See `docs/STORAGE_TOPOLOGY_CATALOG.md`.
 
-The authenticated local API now includes a persistent storage-topology catalogue.
-It can import read-only Windows disk inventory, keep non-removable disks in an
-independent-fixed role, and create shared-pool topology plans spanning mixed
-supported drive types and models. See `docs/STORAGE_TOPOLOGY_CATALOG.md`.
-
-This is a topology/control-plane milestone, not raw-device pooling: pool
-members are explicitly marked pending physical backend integration and active
-pool capacity remains zero until a validated block backend reserves extents.
-No physical disk is formatted or modified by inventory import or topology
-assignment. The file-backed `ExtentBlockPool` remains a test/reference engine.
+This is a topology/control-plane milestone, not raw-device pooling: pool members are explicitly marked pending physical backend integration and active pool capacity remains zero until a validated block backend reserves extents. No physical disk is formatted or modified by inventory import or topology assignment. The file-backed `ExtentBlockPool` remains a test/reference engine.
 
 ## Block RAID core and release tooling
-
 `windows/JPUSD.BlockRaid` is a portable C RAID-1/RAID-5 block engine with a write-intent journal, generation-fenced superblocks, degraded I/O, rebuild and scrub, host-tested with fault injection (`docs/BLOCK_RAID.md`). A Production Storport package flavor, attestation CAB builder, attested-package verifier and Windows validation scripts are in `windows/` (`docs/ATTESTATION_AND_VALIDATION.md`). None of this is hardware-validated or Microsoft-approved.
 
 ## Production blockers
-Not yet done: runtime proof of the Storport virtual storage driver on a Windows kernel; an OS-visible pooled block device; a physical-member backend connecting the host-tested block RAID core to the driver; Driver Verifier/HLK or physical hardware validation (Static Driver Verifier is retired from the pinned WDK; CodeQL is the static-analysis path); a signed, installable, Microsoft-attested INF/CAT package; and Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.
+Not yet done: runtime proof of the Storport virtual storage driver on a Windows kernel; an OS-visible pooled block device; a physical-member backend connecting the host-tested block RAID core to the driver; Driver Verifier/HLK or physical hardware validation (Static Driver Verifier is retired from the pinned WDK; CodeQL is the static-analysis path); a signed, installable INF/CAT package; and Microsoft attestation/WHQL approval. The WDK workflow uses Microsoft's WDK NuGet package on the `windows-2025-vs2026` hosted runner. The release workflow remains fail-closed until publisher signing, installable package files and independent production-validation evidence are present. See `docs/PRODUCTION_RELEASE_GATES.md` and `docs/IMPLEMENTATION_STATUS.md`.

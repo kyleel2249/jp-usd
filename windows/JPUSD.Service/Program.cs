@@ -9,7 +9,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Win32;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddWindowsService(o => o.ServiceName = "JP-USD Storage Service");
+if (!string.Equals(Environment.GetEnvironmentVariable("JPUSD_PORTABLE_MODE"), "1", StringComparison.Ordinal))
+    builder.Services.AddWindowsService(o => o.ServiceName = "JP-USD Storage Service");
 builder.Services.AddHostedService<PipeWorker>();
 builder.Services.AddHostedService<StorportBlockWorker>();
 await builder.Build().RunAsync();
@@ -46,6 +47,8 @@ sealed class PipeWorker(ILogger<PipeWorker> logger) : BackgroundService
 
     private static string? ReadOperatorSid()
     {
+        if (string.Equals(Environment.GetEnvironmentVariable("JPUSD_PORTABLE_MODE"), "1", StringComparison.Ordinal))
+            return WindowsIdentity.GetCurrent().User?.Value;
         using var key = Registry.LocalMachine.OpenSubKey(RegistryPath, writable: false);
         return key?.GetValue("OperatorSid") as string;
     }

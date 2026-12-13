@@ -39,14 +39,17 @@ jobs:
           $evidence='docs/release-evidence/PRODUCTION_APPROVED.md'
           if (-not (Test-Path $evidence)) { throw 'Release blocked: independent production validation evidence is missing.' }
           if (-not (Select-String -Path $evidence -Pattern '^APPROVED=YES$' -Quiet)) { throw 'Release blocked: evidence file does not contain the exact approval marker.' }
-      - name: Require installable driver package
+      - name: Require Microsoft-attested driver package
         shell: powershell
         run: |
-          $required=@('windows/JPUSD.Driver/package/JPUSD.inf','windows/JPUSD.Driver/package/JPUSD.cat')
-          foreach($file in $required){if(-not(Test-Path $file)){throw "Release blocked: missing installable driver package component: $file"}}
-      - name: Build WDK driver
+          $required=@('windows/JPUSD.Storport/attested/JPUSD.Storport.sys','windows/JPUSD.Storport/attested/JPUSD.Storport.inf','windows/JPUSD.Storport/attested/JPUSD.Storport.cat')
+          foreach($file in $required){if(-not(Test-Path $file)){throw "Release blocked: missing Microsoft-attested driver package component: $file"}}
+      - name: Verify attested package against independent approval evidence
         shell: powershell
-        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
+        run: .\windows\Verify-AttestedDriverPackage.ps1 -PackageDirectory windows/JPUSD.Storport/attested -EvidenceFile docs/release-evidence/PRODUCTION_APPROVED.md
+      - name: Build Production-flavor driver (compile and INF verification gate)
+        shell: powershell
+        run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64 -PackageFlavor Production
       - name: Publish Windows service and desktop
         shell: powershell
         run: |
@@ -80,8 +83,6 @@ jobs:
             if(-not $signtoolPath){throw 'Windows SDK signtool.exe was not found on the release runner.'}
             $signtool=$signtoolPath.FullName
             $files=@(
-              'artifacts/driver/Release/JPUSD.Foundation.sys',
-              'windows/JPUSD.Driver/package/JPUSD.cat',
               'artifacts/package/service/JPUSD.Service.exe',
               'artifacts/package/desktop/JPUSD.Desktop.exe',
               'dist/JPUSD.PoolService.exe'
@@ -90,8 +91,7 @@ jobs:
               if(-not(Test-Path $file)){throw "Release artifact missing: $file"}
               & $signtool sign /f $pfx /p $env:JPUSD_SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file
               if($LASTEXITCODE -ne 0){throw "Signing failed: $file"}
-              if($file.EndsWith('.sys') -or $file.EndsWith('.cat')) { & $signtool verify /kp /v $file }
-              else { & $signtool verify /pa /v $file }
+              & $signtool verify /pa /v $file
               if($LASTEXITCODE -ne 0){throw "Signature verification failed: $file"}
             }
           } finally { if(Test-Path $pfx){Remove-Item $pfx -Force} }
@@ -100,9 +100,9 @@ jobs:
         run: |
           $out='artifacts/release'
           New-Item -ItemType Directory -Force -Path "$out/service","$out/desktop","$out/pool","$out/driver" | Out-Null
-          Copy-Item artifacts/driver/Release/JPUSD.Foundation.sys "$out/driver"
-          Copy-Item windows/JPUSD.Driver/package/JPUSD.inf "$out/driver"
-          Copy-Item windows/JPUSD.Driver/package/JPUSD.cat "$out/driver"
+          Copy-Item windows/JPUSD.Storport/attested/JPUSD.Storport.sys "$out/driver"
+          Copy-Item windows/JPUSD.Storport/attested/JPUSD.Storport.inf "$out/driver"
+          Copy-Item windows/JPUSD.Storport/attested/JPUSD.Storport.cat "$out/driver"
           Copy-Item artifacts/package/service/JPUSD.Service.exe "$out/service"
           Copy-Item artifacts/package/desktop/JPUSD.Desktop.exe "$out/desktop"
           Copy-Item dist/JPUSD.PoolService.exe "$out/pool"

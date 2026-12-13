@@ -71,6 +71,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path artifacts/package/pool | Out-Null
           Copy-Item dist/JPUSD.PoolService.exe artifacts/package/pool/JPUSD.PoolService.exe
           Copy-Item windows/Install-JPUSD.ps1 artifacts/package/Install-JPUSD.ps1
+          Copy-Item windows/Setup-JPUSD.ps1 artifacts/package/Setup-JPUSD.ps1
+          Copy-Item windows/Setup-JPUSD.cmd artifacts/package/Setup-JPUSD.cmd
           Copy-Item windows/Rollback-JPUSD.ps1 artifacts/package/Rollback-JPUSD.ps1
           Copy-Item windows/Configure-StorportLab.ps1 artifacts/package/Configure-StorportLab.ps1
           Copy-Item windows/StorageSpacesBackend.ps1 artifacts/package/StorageSpacesBackend.ps1

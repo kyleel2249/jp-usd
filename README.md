@@ -12,14 +12,9 @@
 - `.github/workflows/windows-exe.yml` — automatically builds the service EXE, desktop EXE and file-pool service EXE on relevant pushes to `main`.
 
 ## Download and install
-Open the repository Actions tab and select the latest **Windows executable package** run. Download the artifact named `JP-USD-Windows-x64-<commit>`. Extract it, open elevated PowerShell in the extracted directory, and run:
+Open the repository Actions tab and select the latest **Windows executable package** run. Download the artifact named `JP-USD-Windows-x64-<commit>` and extract it. Double-click `Setup-JPUSD.cmd` and approve the Windows UAC prompt. The bootstrapper installs the complete package under the system-drive root (normally `C:\JP-USD`), registers and starts the Windows service, authorizes the interactive Windows account that launched setup, creates a Start Menu shortcut, and opens the desktop. No manual PowerShell command is required. The installer retains the previous version for rollback.
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\Install-JPUSD.ps1
-```
-
-Launch `JPUSD.Desktop.exe` from Program Files and select **Open file-pool console**. The package is an unsigned CI build; it is not a production-signed installer. Production signing and release remain gated on a verified publisher certificate, a real driver package and independent hardware-validation evidence.
+The package is currently an unsigned CI build, not a publisher-signed commercial installer. Production signing and release remain gated on a verified publisher certificate, a validated driver package and independent hardware-validation evidence.
 
 ## File-pool management console
 The WPF desktop launches the bundled `JPUSD.PoolService.exe` under the signed-in user's account and opens the local authenticated console. The Python API binds only to loopback and uses a generated bearer token in the user's `%USERPROFILE%\.jp-usd\control.token`. It supports member registration, whole-file replica placement, verification, interrupted transaction reconciliation and hash-chain audit verification.

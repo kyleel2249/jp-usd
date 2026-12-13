@@ -49,7 +49,7 @@ jobs:
         shell: powershell
         run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64
       - name: Publish unsigned lab artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jpusd-wdk-unsigned-lab-${{ github.sha }}
           path: |
@@ -64,7 +64,7 @@ jobs:
         shell: powershell
         run: .\windows\Build-Wdk.ps1 -Configuration Release -Platform x64 -PackageFlavor Production
       - name: Publish unsigned attestation input
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jpusd-wdk-production-unsigned-${{ github.sha }}
           path: |

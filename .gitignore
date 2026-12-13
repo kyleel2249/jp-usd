@@ -12,3 +12,6 @@ obj/
 *.pem
 *.key
 .env
+
+# Generated Windows portable executables (published as CI artifacts)
+/windows/build/

@@ -10,7 +10,67 @@ using System.Net.Sockets;
 namespace JPUSD.Desktop;
 public partial class MainWindow : Window
 {
-    public MainWindow() { InitializeComponent(); Loaded += async (_, _) => await RefreshIdentityAndStatus(); }
+    private Process? _portableService;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Loaded += async (_, _) => await RefreshIdentityAndStatus();
+        Closed += (_, _) =>
+        {
+            try
+            {
+                if (_portableService is { HasExited: false })
+                {
+                    _portableService.Kill(entireProcessTree: true);
+                    _portableService.Dispose();
+                }
+            }
+            catch { /* Best-effort cleanup; the service runs without elevated privileges. */ }
+        };
+    }
+
+    private async Task EnsurePortableService()
+    {
+        try
+        {
+            using var existing = await SendAsync("status");
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            // No listener is available: start the app-local companion in this user session.
+        }
+
+        if (_portableService is null || _portableService.HasExited)
+        {
+            var serviceExe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "service", "JPUSD.Service.exe"));
+            if (!File.Exists(serviceExe))
+                throw new FileNotFoundException("The portable JP-USD companion service is missing.", serviceExe);
+            var start = new ProcessStartInfo(serviceExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Path.GetDirectoryName(serviceExe)!
+            };
+            start.Environment["JPUSD_PORTABLE_MODE"] = "1";
+            _portableService = Process.Start(start) ?? throw new IOException("Could not start the portable companion service.");
+        }
+
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            try
+            {
+                using var status = await SendAsync("status");
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+            {
+                await Task.Delay(250);
+            }
+        }
+        throw new TimeoutException("The portable JP-USD companion service did not become ready.");
+    }
     private async Task<JsonDocument> SendAsync(string command, string? devicePath = null)
     {
         using var pipe = new NamedPipeClientStream(".", "JPUSD.Control.v1", PipeDirection.InOut,
@@ -28,6 +88,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            await EnsurePortableService();
             using var who = await SendAsync("whoami");
             var root = who.RootElement;
             OperatorState.Text = $"Authorized operator: {root.GetProperty("user").GetString()} | {root.GetProperty("access").GetString()}";
